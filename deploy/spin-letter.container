@@ -1,19 +1,24 @@
+# Installed by deploy/deploy.sh. The edge nginx reaches it as spin-letter:4108 on the shared network.
 [Unit]
-Description=Ruby Spins newsletter HTTP server (spin-letter)
-After=network-online.target
+Description=Ruby Spins newsletter: web server
 
 [Container]
-Image=localhost/spin-letter:current
 ContainerName=spin-letter
+Image=localhost/spin-letter:current
+Network=shared_network.network
 EnvironmentFile=/root/app/spin-letter/spin-letter.env
-Volume=/root/app/spin-letter/data:/data:Z
-PublishPort=127.0.0.1:4108:4108
+Volume=/root/app/spin-letter/data:/data:z
 Exec=spin-letter serve
+HealthCmd=curl --fail --silent --max-time 3 http://127.0.0.1:4108/health
+HealthTimeout=5s
+HealthInterval=30s
+HealthStartPeriod=10s
+LogDriver=journald
+PodmanArgs=--memory=64m
 
 [Service]
 Restart=always
 RestartSec=3
-MemoryMax=64M
 
 [Install]
 WantedBy=multi-user.target

@@ -1,18 +1,21 @@
+# Installed by deploy/deploy.sh. The same image under its own name, which the host's bin/deploy expects.
 [Unit]
-Description=Ruby Spins newsletter mail worker & Atom poller (spin-letter)
-After=network-online.target spin-letter.service
+Description=Ruby Spins newsletter: mail worker and feed reader
+After=spin-letter.service
 
 [Container]
-Image=localhost/spin-letter:current
 ContainerName=spin-letter-worker
+Image=localhost/spin-letter-worker:current
+Network=shared_network.network
 EnvironmentFile=/root/app/spin-letter/spin-letter.env
-Volume=/root/app/spin-letter/data:/data:Z
+Volume=/root/app/spin-letter/data:/data:z
 Exec=spin-letter worker
+LogDriver=journald
+PodmanArgs=--memory=64m
 
 [Service]
 Restart=always
 RestartSec=5
-MemoryMax=64M
 
 [Install]
 WantedBy=multi-user.target

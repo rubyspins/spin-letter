@@ -1,58 +1,69 @@
 #!/usr/bin/env bash
-# Deploy spin-letter (HTTP server + mail worker) to a Vultr dojo host via Podman Quadlet.
+# Builds spin-letter and releases it, as a web server and a mail worker, to a dojo host.
 #
-#   SSH_HOST=70.34.246.207 deploy/deploy.sh          # dojo-staging
-#   SSH_HOST=64.176.71.143 deploy/deploy.sh          # dojo-production
-#   SSH_HOST=64.176.71.143 deploy/deploy.sh --rollback
+#   deploy/deploy.sh staging               # settings from .env.deploy-staging
+#   deploy/deploy.sh production            # settings from .env.deploy-production
+#   deploy/deploy.sh staging --rollback    # back to the release before
+#
+# Settings (a file Git ignores, or the environment):
+#   SSH_HOST, SSH_USER (root), SSH_PORT (22), SSH_KEY (~/.ssh/id_ed25519)
+#   PUBLIC_HOST          the name visitors use, such as subscribe.rubyspins.org
+#   EDGE_CERT, EDGE_KEY  its TLS pair, as paths inside the host's edge-nginx container
+#
+# The host's own bin/deploy releases each unit: it waits for the unit and puts the old image
+# back when that fails. The app's settings and DKIM key stay on the host.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+TARGET=${1:?usage: deploy/deploy.sh staging|production [--rollback]}
+cd "$(dirname "$0")/.."
+SETTINGS=".env.deploy-$TARGET"
+# shellcheck disable=SC1090
+if [ -f "$SETTINGS" ]; then set -a; . "./$SETTINGS"; set +a; fi
+: "${SSH_HOST:?Set SSH_HOST or create $SETTINGS}"
+REMOTE="${SSH_USER:-root}@$SSH_HOST"
+SSH_OPTS=(-i "${SSH_KEY:-$HOME/.ssh/id_ed25519}" -p "${SSH_PORT:-22}" -o ConnectTimeout=10)
+APP=/root/app/spin-letter
+EDGE=/root/edge/bin
 
-: "${SSH_HOST:?Set SSH_HOST (e.g. 70.34.246.207 for dojo-staging or 64.176.71.143 for dojo-production)}"
-SSH_USER="${SSH_USER:-root}"
-SSH_PORT="${SSH_PORT:-22}"
-SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
-APP_DIR="/root/app/spin-letter"
-REMOTE="${SSH_USER}@${SSH_HOST}"
-SSH_OPTS=(-i "$SSH_KEY" -p "$SSH_PORT" -o ConnectTimeout=10)
-
-if [ "${1:-}" = "--rollback" ]; then
-  ssh "${SSH_OPTS[@]}" "$REMOTE" "
-    podman image exists localhost/spin-letter:previous && podman tag localhost/spin-letter:previous localhost/spin-letter:current
-    systemctl restart spin-letter spin-letter-worker
-    systemctl --no-pager --lines=0 status spin-letter spin-letter-worker
-  "
+if [ "${2:-}" = "--rollback" ]; then
+  ssh "${SSH_OPTS[@]}" "$REMOTE" "$EDGE/deploy spin-letter --rollback && $EDGE/deploy spin-letter-worker --rollback"
   exit 0
 fi
 
-REV="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
-IMAGE="localhost/spin-letter:${REV}"
+: "${PUBLIC_HOST:?Set PUBLIC_HOST}" "${EDGE_CERT:?Set EDGE_CERT}" "${EDGE_KEY:?Set EDGE_KEY}"
+[ -z "$(git status --porcelain)" ] || { echo "Uncommitted changes; deploy a commit." >&2; exit 1; }
+REV=$(git rev-parse --short HEAD)
+IMAGE="localhost/spin-letter:$REV"
+
+ssh "${SSH_OPTS[@]}" "$REMOTE" "test -f $APP/spin-letter.env" ||
+  { echo "No $APP/spin-letter.env on the host yet: see README.md." >&2; exit 1; }
 
 podman build --platform linux/amd64 -f deploy/Dockerfile.native --build-arg REVISION="$REV" -t "$IMAGE" .
 podman save "$IMAGE" | gzip -1 | ssh "${SSH_OPTS[@]}" "$REMOTE" "gunzip | podman load"
 
-ssh "${SSH_OPTS[@]}" "$REMOTE" "mkdir -p $APP_DIR/data /root/backups/sqlite/spin-letter /etc/containers/systemd"
-scp -i "$SSH_KEY" -P "$SSH_PORT" deploy/spin-letter.container deploy/spin-letter-worker.container "$REMOTE:/etc/containers/systemd/"
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+cp deploy/spin-letter.container deploy/spin-letter-worker.container "$STAGE/"
+sed -e "s#@HOST@#$PUBLIC_HOST#g" -e "s#@CERT@#$EDGE_CERT#g" -e "s#@KEY@#$EDGE_KEY#g" \
+  deploy/nginx.site.conf.template > "$STAGE/nginx.site.conf"
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -cf - . | ssh "${SSH_OPTS[@]}" "$REMOTE" "mkdir -p $APP/incoming && tar -C $APP/incoming -xf -"
 
-ssh "${SSH_OPTS[@]}" "$REMOTE" "
-  if [ -f $APP_DIR/data/spin-letter.sqlite3 ]; then
-    cp $APP_DIR/data/spin-letter.sqlite3 /root/backups/sqlite/spin-letter/spin-letter-\$(date -u +%Y%m%dT%H%M%SZ).sqlite3
-    ls -1t /root/backups/sqlite/spin-letter/*.sqlite3 | tail -n +21 | xargs -r rm -f
-  fi
-  if podman image exists localhost/spin-letter:current; then
-    podman tag localhost/spin-letter:current localhost/spin-letter:previous
-  fi
-  podman tag $IMAGE localhost/spin-letter:current
-  if [ ! -f $APP_DIR/spin-letter.env ]; then
-    echo 'Missing $APP_DIR/spin-letter.env (copy from .env.example first)' >&2
-    exit 1
-  fi
-  podman run --rm --env-file $APP_DIR/spin-letter.env -v $APP_DIR/data:/data:Z localhost/spin-letter:current spin-letter migrate
-  systemctl daemon-reload
-  systemctl enable --now spin-letter spin-letter-worker
-  systemctl restart spin-letter spin-letter-worker
-  sleep 1
-  curl -fsS http://127.0.0.1:4108/health
-  echo ' deployed spin-letter ($REV)'
-"
+ssh "${SSH_OPTS[@]}" "$REMOTE" bash -s -- "$IMAGE" "$APP" "$EDGE" <<'REMOTE_SCRIPT'
+set -euo pipefail
+image=$1 app=$2 edge=$3
+db=$app/data/spin-letter.sqlite3
+install -d -o 1000 -g 1000 -m 700 "$app/data"
+if [ -f "$db" ]; then
+  install -d -m 700 "$app/backups"
+  sqlite3 "$db" ".backup '$app/backups/spin-letter-$(date -u +%Y%m%dT%H%M%SZ).sqlite3'"
+  find "$app/backups" -name '*.sqlite3' | sort -r | tail -n +11 | xargs -r rm -f
+fi
+podman run --rm --env-file "$app/spin-letter.env" -v "$app/data:/data:z" "$image" spin-letter migrate
+"$edge/deploy" spin-letter "$image" "$app/incoming/spin-letter.container"
+"$edge/deploy" spin-letter-worker "$image" "$app/incoming/spin-letter-worker.container"
+"$edge/site" install spin-letter "$app/incoming/nginx.site.conf"
+rm -rf "$app/incoming"
+REMOTE_SCRIPT
+
+curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "https://$PUBLIC_HOST/health"
+echo " spin-letter $REV answers at https://$PUBLIC_HOST"

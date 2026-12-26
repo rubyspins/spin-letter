@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 ARG SPINEL_REPO=https://github.com/rubyspins/spinel
-ARG SPINEL_REF=7783a8c658624987a17529aa9d43abe7e44e7f15
+ARG SPINEL_REF=f2b03e82c3dee7b9f02543b5b9d7d8f4e7e1b47c
 RUN git init --quiet /spinel \
  && git -C /spinel remote add origin "$SPINEL_REPO" \
  && git -C /spinel fetch --depth=1 origin "$SPINEL_REF" \
@@ -19,10 +19,10 @@ COPY Gemfile Gemfile.lock ./
 RUN bundle config set --local frozen true \
  && bundle install --jobs 4 && rm -rf /usr/local/bundle/cache
 COPY . .
-RUN SPINEL_ROOT=/spinel bundle exec road-build server.rb -o /out/spin-letter
+RUN SPINEL_ROOT=/spinel bundle exec road-build server.rb -o /out/spin-letter --timeout 1800
 
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 libssl3t64 ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 libssl3t64 ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 1000 --home /data letter \
  && mkdir -p /data /mail && chown letter:letter /data /mail

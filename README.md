@@ -26,20 +26,25 @@ bundle exec ruby server.rb dkim-keygen data
 bundle exec ruby server.rb serve
 ```
 
-## Deploying to Vultr (Podman Quadlet)
+## Deploying
 
-1. Generate the DKIM key on the host and add the printed DNS records in Cloudflare
-   (DKIM TXT, SPF TXT, DMARC TXT, `mail.rubyspins.org` A record grey-cloud, plus PTR
-   in Vultr's IPv4 Reverse DNS settings, and ensure Vultr has outbound port 25 unblocked):
+For a host with Podman Quadlet and the shared edge nginx: a web server and a mail worker, 64 MB at most each.
+
+1. Put `SSH_HOST`, `PUBLIC_HOST`, `EDGE_CERT` and `EDGE_KEY` in `.env.deploy-staging` and
+   `.env.deploy-production` (Git ignores both), and copy `.env.example` to
+   `/root/app/spin-letter/spin-letter.env` on the host, mode 600.
+2. Release, staging first. It backs up the database, migrates it and checks `/health`:
    ```sh
-   podman run --rm -v /root/app/spin-letter/data:/data:Z localhost/spin-letter:current spin-letter dkim-keygen /data
+   deploy/deploy.sh staging
+   deploy/deploy.sh staging --rollback   # back to the release before
    ```
-2. Copy `.env.example` to `/root/app/spin-letter/spin-letter.env`, install `deploy/nginx.conf`,
-   and deploy:
+3. On the host, once: make the DKIM key, and mark today's posts as sent, so that only new ones are mailed.
    ```sh
-   SSH_HOST=70.34.246.207 deploy/deploy.sh   # staging first
+   letter() { podman exec spin-letter spin-letter "$@"; }
+   letter dkim-keygen /data
+   letter sync-feed --seed
+   systemctl restart spin-letter-worker   # reads the new key
    ```
-3. Seed existing blog posts so only future posts are emailed:
-   ```sh
-   podman run --rm --env-file /root/app/spin-letter/spin-letter.env -v /root/app/spin-letter/data:/data:Z localhost/spin-letter:current spin-letter sync-feed --seed
-   ```
+4. Add the DNS records it prints, with `mail` as a plain A record that Cloudflare doesn't proxy, set the
+   address's reverse DNS to that name, and check that the host may send on port 25. Vultr opens it on
+   request; without it, use a relay with `MAIL_MODE=smtp`.
