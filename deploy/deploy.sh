@@ -9,6 +9,7 @@
 #   SSH_HOST, SSH_USER (root), SSH_PORT (22), SSH_KEY (~/.ssh/id_ed25519)
 #   PUBLIC_HOST          the name visitors use, such as subscribe.rubyspins.org
 #   EDGE_CERT, EDGE_KEY  its TLS pair, as paths inside the host's edge-nginx container
+#   IMAGE                an image built before, to release it again without a build
 #
 # The host's own bin/deploy releases each unit: it waits for the unit and puts the old image
 # back when that fails. The app's settings and DKIM key stay on the host.
@@ -33,12 +34,13 @@ fi
 : "${PUBLIC_HOST:?Set PUBLIC_HOST}" "${EDGE_CERT:?Set EDGE_CERT}" "${EDGE_KEY:?Set EDGE_KEY}"
 [ -z "$(git status --porcelain)" ] || { echo "Uncommitted changes; deploy a commit." >&2; exit 1; }
 REV=$(git rev-parse --short HEAD)
-IMAGE="localhost/spin-letter:$REV"
+BUILT=${IMAGE:-}
+IMAGE=${BUILT:-localhost/spin-letter:$REV}
 
 ssh "${SSH_OPTS[@]}" "$REMOTE" "test -f $APP/spin-letter.env" ||
   { echo "No $APP/spin-letter.env on the host yet: see README.md." >&2; exit 1; }
 
-podman build --platform linux/amd64 -f deploy/Dockerfile.native --build-arg REVISION="$REV" -t "$IMAGE" .
+[ -n "$BUILT" ] || podman build --platform linux/amd64 -f deploy/Dockerfile.native --build-arg REVISION="$REV" -t "$IMAGE" .
 podman save "$IMAGE" | gzip -1 | ssh "${SSH_OPTS[@]}" "$REMOTE" "gunzip | podman load"
 
 STAGE=$(mktemp -d)
@@ -58,12 +60,15 @@ if [ -f "$db" ]; then
   sqlite3 "$db" ".backup '$app/backups/spin-letter-$(date -u +%Y%m%dT%H%M%SZ).sqlite3'"
   find "$app/backups" -name '*.sqlite3' | sort -r | tail -n +11 | xargs -r rm -f
 fi
-podman run --rm --env-file "$app/spin-letter.env" -v "$app/data:/data:z" "$image" spin-letter migrate
-"$edge/deploy" spin-letter "$image" "$app/incoming/spin-letter.container"
-"$edge/deploy" spin-letter-worker "$image" "$app/incoming/spin-letter-worker.container"
-"$edge/site" install spin-letter "$app/incoming/nginx.site.conf"
+# This script is read from stdin, so its commands must not read it.
+podman run --rm --env-file "$app/spin-letter.env" -v "$app/data:/data:z" "$image" spin-letter migrate < /dev/null
+"$edge/deploy" spin-letter "$image" "$app/incoming/spin-letter.container" < /dev/null
+"$edge/deploy" spin-letter-worker "$image" "$app/incoming/spin-letter-worker.container" < /dev/null
+"$edge/site" install spin-letter "$app/incoming/nginx.site.conf" < /dev/null
 rm -rf "$app/incoming"
 REMOTE_SCRIPT
 
-curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "https://$PUBLIC_HOST/health"
-echo " spin-letter $REV answers at https://$PUBLIC_HOST"
+# Another site may answer for the name, so the body counts too.
+health=$(curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "https://$PUBLIC_HOST/health")
+[ "$health" = ok ] || { echo "https://$PUBLIC_HOST/health is not spin-letter's." >&2; exit 1; }
+echo "$IMAGE answers at https://$PUBLIC_HOST"

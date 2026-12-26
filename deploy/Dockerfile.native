@@ -18,7 +18,9 @@ WORKDIR /app
 COPY Gemfile Gemfile.lock ./
 RUN bundle config set --local frozen true \
  && bundle install --jobs 4 && rm -rf /usr/local/bundle/cache
-COPY . .
+COPY app.rb server.rb ./
+COPY lib lib
+COPY db db
 RUN SPINEL_ROOT=/spinel bundle exec road-build server.rb -o /out/spin-letter --timeout 1800
 
 FROM debian:trixie-slim
