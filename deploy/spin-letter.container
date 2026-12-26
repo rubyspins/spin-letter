@@ -1,0 +1,19 @@
+[Unit]
+Description=Ruby Spins newsletter HTTP server (spin-letter)
+After=network-online.target
+
+[Container]
+Image=localhost/spin-letter:current
+ContainerName=spin-letter
+EnvironmentFile=/root/app/spin-letter/spin-letter.env
+Volume=/root/app/spin-letter/data:/data:Z
+PublishPort=127.0.0.1:4108:4108
+Exec=spin-letter serve
+
+[Service]
+Restart=always
+RestartSec=3
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

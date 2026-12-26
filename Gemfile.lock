@@ -1,0 +1,67 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    mini_portile2 (2.8.9)
+    minitest (5.27.0)
+    nio4r (2.8.1)
+    puma (6.6.1)
+      nio4r (~> 2.0)
+    rack (3.2.9)
+    spin-off (0.13.1)
+      sqlite3 (>= 2.0)
+    spin-road (0.12.4)
+    sqlite3 (2.11.0)
+      mini_portile2 (~> 2.8.0)
+    sqlite3 (2.11.0-aarch64-linux-gnu)
+    sqlite3 (2.11.0-aarch64-linux-musl)
+    sqlite3 (2.11.0-arm-linux-gnu)
+    sqlite3 (2.11.0-arm-linux-musl)
+    sqlite3 (2.11.0-arm64-darwin)
+    sqlite3 (2.11.0-x86-linux-gnu)
+    sqlite3 (2.11.0-x86-linux-musl)
+    sqlite3 (2.11.0-x86_64-darwin)
+    sqlite3 (2.11.0-x86_64-linux-gnu)
+    sqlite3 (2.11.0-x86_64-linux-musl)
+
+PLATFORMS
+  aarch64-linux-gnu
+  aarch64-linux-musl
+  arm-linux-gnu
+  arm-linux-musl
+  arm64-darwin
+  ruby
+  x86-linux-gnu
+  x86-linux-musl
+  x86_64-darwin
+  x86_64-linux-gnu
+  x86_64-linux-musl
+
+DEPENDENCIES
+  minitest (~> 5.25)
+  puma (~> 6.4)
+  rack (~> 3.2)
+  spin-off (~> 0.13.1)
+  spin-road (~> 0.12.4)
+
+CHECKSUMS
+  mini_portile2 (2.8.9) sha256=0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289
+  minitest (5.27.0) sha256=2d3b17f8a36fe7801c1adcffdbc38233b938eb0b4966e97a6739055a45fa77d5
+  nio4r (2.8.1) sha256=7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad465709
+  puma (6.6.1) sha256=b9b56e4a4ea75d1bfa6d9e1972ee2c9f43d0883f011826d914e8e37b3694ea1e
+  rack (3.2.9) sha256=8235c1d08f0c461bedcff4413bbeba888173e5b09e1332ae951c98f0ee460dcc
+  spin-off (0.13.1) sha256=0240c014faf93f68827e5e44855be9c0020caeaef96087eaac67ae37fd1ba4d3
+  spin-road (0.12.4) sha256=da6ac5f1c5c5ec853bb4e4156e35534e4c02e707fcf3d3797e3cc9898f9f1098
+  sqlite3 (2.11.0) sha256=2f573986b198efd55373261934ca2e0c13e2eae8703d6e751bd13b3f531f6047
+  sqlite3 (2.11.0-aarch64-linux-gnu) sha256=62c91c67eaec370f635b65bb38629afee6a495bb9e12353de1549a7e219182da
+  sqlite3 (2.11.0-aarch64-linux-musl) sha256=0209a6e1e633ed53babc5fb8650fa06d07d5c85a0bbab81411d45596cd4c52fa
+  sqlite3 (2.11.0-arm-linux-gnu) sha256=efcb466065fa2e1cce60a54945f5ce1c6fab4755fcc724aa5eaed5df3c437e9a
+  sqlite3 (2.11.0-arm-linux-musl) sha256=40e654816afcccfd72db6e03ed7a10993295a9f7981ff8e3e05ae71e1dc4cef3
+  sqlite3 (2.11.0-arm64-darwin) sha256=21030e4b4c4df11a7e24b5ad80a2d6af7a0c9a8f0f655c364a21625492570f9c
+  sqlite3 (2.11.0-x86-linux-gnu) sha256=666f74e7c36ba754afb11ab8fc3ce858ee7f25a5a3b74cc30b7495865e8783fd
+  sqlite3 (2.11.0-x86-linux-musl) sha256=001f8114d88563550ba202d5ee77674119c4132630b6687ab8519e2dda4f5761
+  sqlite3 (2.11.0-x86_64-darwin) sha256=0e77177c918a332dec718aa31a5017441ec4cb33c9328a0fdb3bc6a7fbcb50a8
+  sqlite3 (2.11.0-x86_64-linux-gnu) sha256=4f38857684e582f7c9c1558666b9edcf953c6ada7539c9d349bcc9605fd4755b
+  sqlite3 (2.11.0-x86_64-linux-musl) sha256=946104f0b4990a145ae7e8c492ef7a0cdb1c1b8c377e513f901f083e31d18cc0
+
+BUNDLED WITH
+  4.1.0

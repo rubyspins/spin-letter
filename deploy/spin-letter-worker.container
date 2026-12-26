@@ -1,0 +1,18 @@
+[Unit]
+Description=Ruby Spins newsletter mail worker & Atom poller (spin-letter)
+After=network-online.target spin-letter.service
+
+[Container]
+Image=localhost/spin-letter:current
+ContainerName=spin-letter-worker
+EnvironmentFile=/root/app/spin-letter/spin-letter.env
+Volume=/root/app/spin-letter/data:/data:Z
+Exec=spin-letter worker
+
+[Service]
+Restart=always
+RestartSec=5
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
