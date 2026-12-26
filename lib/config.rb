@@ -12,7 +12,7 @@ module SpinLetter
     def site_url = ENV.fetch("SITE_URL", "https://rubyspins.org").chomp("/")
     def cors_origins = ENV.fetch("CORS_ORIGINS", "https://rubyspins.org,http://127.0.0.1:5173").split(",").map(&:strip)
 
-    # Mail delivery: "file" (dev/tests), "direct" (own MX + STARTTLS + DKIM), or "smtp" (relay).
+    # Mail delivery: "file" (dev/tests), "smtp" (relay), or "direct" (own MX + STARTTLS + DKIM).
     def mail_mode = ENV.fetch("MAIL_MODE", production? ? "direct" : "file")
     def mail_dir = ENV.fetch("MAIL_DIR", "mail")
     def mail_from_email = ENV.fetch("MAIL_FROM_EMAIL", "blog@rubyspins.org")
@@ -24,7 +24,10 @@ module SpinLetter
     def dkim_selector = ENV.fetch("DKIM_SELECTOR", "s1")
     def dkim_key_path = ENV.fetch("DKIM_KEY_PATH", "")
 
-    # Optional SMTP relay fallback (when MAIL_MODE=smtp).
+    # Most emails to send per UTC day, 0 for no limit. Confirmations go before posts.
+    def mail_daily_limit = ENV.fetch("MAIL_DAILY_LIMIT", "0").to_i
+
+    # SMTP relay (when MAIL_MODE=smtp).
     def smtp_host = ENV.fetch("SMTP_HOST", "")
     def smtp_port = ENV.fetch("SMTP_PORT", "587").to_i
     def smtp_user = ENV.fetch("SMTP_USER", "")

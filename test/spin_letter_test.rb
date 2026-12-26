@@ -266,6 +266,81 @@ class SpinLetterTest < Minitest::Test
     server&.close
   end
 
+  def test_relay_password_needs_a_trusted_certificate
+    # The certificate names 127.0.0.1's relay, but nothing trusts it yet.
+    with_tls_relay do |port, cert, logins|
+      queue_confirmation("a@example.com")
+      _out, err = capture_io { assert_equal 0, relay_mailer(port).deliver_pending(@store) }
+      assert_includes err, "TLS with localhost failed"
+      assert_empty logins
+
+      trusting(cert) { assert_equal 1, relay_mailer(port).deliver_pending(@store) }
+      assert_equal ["\0resend\0secret"], logins
+      assert_equal 1, @store.outbox.where(status: "sent").count
+    end
+  end
+
+  def test_relay_refusing_the_login_keeps_the_queue
+    with_tls_relay do |port, cert, logins|
+      queue_confirmation("a@example.com")
+      _out, err = capture_io do
+        mailer = relay_mailer(port, pass: "wrong")
+        trusting(cert) { 2.times { assert_equal 0, mailer.deliver_pending(@store) } }
+      end
+      assert_includes err, "login refused"
+      assert_equal 1, logins.length # the second pass waits
+      refute_includes err, "wrong"
+      row = @store.outbox.first
+      assert_equal ["pending", 0], [row["status"], row["attempts"]]
+    end
+  end
+
+  def test_relay_without_tls_never_gets_the_password
+    lines = []
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      client = server.accept
+      client.write("220 mock.local ESMTP\r\n")
+      while (line = client.gets)
+        lines << line
+        client.write("250 mock.local\r\n")
+      end
+    end
+    assert_raises(SpinLetter::Mailer::RelayError) do
+      relay_mailer(server.addr[1]).deliver(to: "a@example.com", subject: "Hi", text: "hi", html: "hi")
+    end
+    thread.join(3)
+    assert_equal 1, lines.length
+  ensure
+    server&.close
+  end
+
+  def test_daily_limit_sends_confirmations_first_and_keeps_room_for_them
+    @store.subscribe("reader@example.com")
+    @store.confirm(@store.subscribers.first["confirm_token"])
+    @store.outbox.delete
+    6.times do |i|
+      @store.record_post(locale: "en", guid: "p#{i}", title: "Post #{i}", url: "https://example.com/#{i}",
+                         summary: "", published_at: "2026-12-27")
+    end
+    queue_confirmation("new@example.com")
+    mailer = SpinLetter::Mailer.new(mode: "file", mail_dir: File.join(@tmp, "mail"), daily_limit: 5)
+
+    # The confirmation and three posts, then posts wait: four fifths of five are used.
+    assert_equal 4, mailer.deliver_pending(@store)
+    assert_equal "sent", @store.outbox.where(to_email: "new@example.com").first["status"]
+    assert_equal 3, @store.outbox.where(status: "pending").count
+
+    queue_confirmation("late@example.com")
+    queue_confirmation("later@example.com")
+    assert_equal 1, mailer.deliver_pending(@store)
+    assert_equal 0, mailer.deliver_pending(@store)
+
+    # Yesterday's emails don't count.
+    @store.outbox.where(status: "sent").update(sent_at: "2026-01-01 00:00:00.000000")
+    assert_equal 4, mailer.deliver_pending(@store)
+  end
+
   def test_atom_feed_parser
     xml = <<~XML
       <?xml version="1.0" encoding="UTF-8"?>
@@ -285,5 +360,90 @@ class SpinLetterTest < Minitest::Test
     assert_equal "Beautiful SQL & Fast Ruby", entries[0].title
     assert_equal "https://rubyspins.org/blog/beautiful-sql/", entries[0].url
     assert_equal "A <b>fast</b> ORM.", entries[0].summary
+  end
+
+  private
+
+  def queue_confirmation(email) = @store.subscribe(email)
+
+  def relay_mailer(port, pass: "secret")
+    SpinLetter::Mailer.new(mode: "smtp", smtp_host: "localhost", smtp_port: port, smtp_user: "resend", smtp_pass: pass)
+  end
+
+  def trusting(cert)
+    file = File.join(@tmp, "ca.pem")
+    File.write(file, cert.to_pem)
+    before = ENV["SSL_CERT_FILE"]
+    ENV["SSL_CERT_FILE"] = file
+    yield
+  ensure
+    ENV["SSL_CERT_FILE"] = before
+  end
+
+  # A relay on localhost with STARTTLS, which accepts only the password "secret".
+  def with_tls_relay
+    key = OpenSSL::PKey::RSA.new(2048)
+    cert = OpenSSL::X509::Certificate.new
+    cert.version = 2
+    cert.serial = 1
+    cert.subject = cert.issuer = OpenSSL::X509::Name.parse("/CN=localhost")
+    cert.public_key = key.public_key
+    cert.not_before = Time.now - 60
+    cert.not_after = Time.now + 3600
+    ext = OpenSSL::X509::ExtensionFactory.new(cert, cert)
+    cert.add_extension(ext.create_extension("basicConstraints", "CA:TRUE", true))
+    cert.add_extension(ext.create_extension("subjectAltName", "DNS:localhost"))
+    cert.sign(key, OpenSSL::Digest::SHA256.new)
+    ctx = OpenSSL::SSL::SSLContext.new
+    ctx.cert = cert
+    ctx.key = key
+
+    logins = []
+    server = TCPServer.new("localhost", 0)
+    thread = Thread.new do
+      loop do
+        serve_relay(server.accept, ctx, logins)
+      rescue OpenSSL::SSL::SSLError, SystemCallError
+        next
+      rescue IOError
+        break
+      end
+    end
+    yield server.addr[1], cert, logins
+  ensure
+    server&.close
+    thread&.kill
+  end
+
+  def serve_relay(sock, ctx, logins)
+    sock.write("220 relay ESMTP\r\n")
+    in_data = false
+    while (line = sock.gets)
+      if in_data
+        next unless line == ".\r\n"
+        in_data = false
+        sock.write("250 queued\r\n")
+      elsif line.start_with?("EHLO")
+        sock.write(sock.is_a?(TCPSocket) ? "250-relay\r\n250 STARTTLS\r\n" : "250-relay\r\n250 AUTH PLAIN\r\n")
+      elsif line.start_with?("STARTTLS")
+        sock.write("220 go\r\n")
+        sock = OpenSSL::SSL::SSLSocket.new(sock, ctx)
+        sock.sync_close = true
+        sock.accept
+      elsif line.start_with?("AUTH PLAIN ")
+        login = line.split(" ")[2].unpack1("m0")
+        logins << login
+        sock.write(login.end_with?("\0secret") ? "235 ok\r\n" : "535 bad credentials\r\n")
+      elsif line.start_with?("DATA")
+        in_data = true
+        sock.write("354 go ahead\r\n")
+      elsif line.start_with?("QUIT")
+        break
+      else
+        sock.write("250 OK\r\n")
+      end
+    end
+  ensure
+    sock.close
   end
 end
