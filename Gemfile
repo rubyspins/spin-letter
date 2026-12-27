@@ -1,7 +1,7 @@
 source "https://rubygems.org"
 
-gem "spin-road", "~> 0.12.4"
-gem "spin-off", "~> 0.13.1"
+gem "spin-road", "~> 0.14.0"
+gem "spin-off", "~> 0.14.0"
 gem "rack", "~> 3.2"
 gem "puma", "~> 6.4"
 

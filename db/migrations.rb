@@ -50,6 +50,10 @@ module SpinLetter
         t.string :created_at, null: false
       end
       schema.add_index(:outbox, [:status, :next_attempt_at])
+    end,
+    Spinoff::Migration.new(2) do |schema|
+      schema.add_column(:outbox, :priority, :integer, null: false, default: 0)
+      schema.add_index(:outbox, [:status, :sent_at])
     end
   ].freeze
 end

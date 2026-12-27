@@ -9,14 +9,17 @@ require "time"
 require_relative "config"
 
 module SpinLetter
-  # Self-hosted RFC 5322 + MIME + RFC 6376 DKIM (relaxed/relaxed, rsa-sha256) + SMTP client.
-  # Delivers directly to recipient MX servers over port 25 with opportunistic STARTTLS
-  # (zero third-party services), optionally via an SMTP relay (port 587), or to .eml files
-  # in development and tests.
+  # RFC 5322 + MIME + RFC 6376 DKIM (relaxed/relaxed, rsa-sha256) + SMTP client.
+  # Delivers through an SMTP relay (port 587, verified STARTTLS), directly to recipient MX
+  # servers over port 25 with opportunistic STARTTLS, or to .eml files in development and tests.
   class Mailer
     class DeliveryError < StandardError; end
     class PermanentError < DeliveryError; end
     class TemporaryError < DeliveryError; end
+    # The relay itself is unreachable, untrusted or refuses our login: no message is at fault.
+    class RelayError < TemporaryError; end
+
+    RELAY_PAUSE = 60 # seconds without a new try after a relay problem
 
     def initialize(
       mode: Config.mail_mode,
@@ -31,7 +34,8 @@ module SpinLetter
       smtp_host: Config.smtp_host,
       smtp_port: Config.smtp_port,
       smtp_user: Config.smtp_user,
-      smtp_pass: Config.smtp_pass
+      smtp_pass: Config.smtp_pass,
+      daily_limit: Config.mail_daily_limit
     )
       @mode = mode
       @mail_dir = mail_dir
@@ -45,6 +49,8 @@ module SpinLetter
       @smtp_port = smtp_port
       @smtp_user = smtp_user
       @smtp_pass = smtp_pass
+      @daily_limit = daily_limit
+      @paused_until = 0
     end
 
     # Generates a 2048-bit RSA DKIM keypair and returns [private_pem, dns_txt_value].
@@ -114,11 +120,15 @@ module SpinLetter
       raw
     end
 
-    # Delivers all currently due outbox entries from store. Returns number processed.
+    # Delivers the due outbox entries, confirmations before posts. Returns number processed.
+    # A relay problem leaves the queue as it was and pauses delivery for a minute.
     def deliver_pending(store, limit: 25)
       count = 0
+      return count if Time.now.to_i < @paused_until
       while count < limit
-        row = store.next_due_mail
+        priority = sendable_priority(store)
+        break if priority.nil?
+        row = store.next_due_mail(max_priority: priority)
         break if row.nil?
         begin
           deliver(
@@ -129,6 +139,10 @@ module SpinLetter
             list_unsubscribe: row["list_unsubscribe"]
           )
           store.mark_sent(row["id"])
+        rescue RelayError => e
+          warn "spin-letter: mail relay: #{e.message}"
+          @paused_until = Time.now.to_i + RELAY_PAUSE
+          break
         rescue PermanentError => e
           store.mark_retry_or_fail(row["id"], e.message, permanent: true)
         rescue TemporaryError, StandardError => e
@@ -140,6 +154,15 @@ module SpinLetter
     end
 
     private
+
+    # The last priority that may still go out today (UTC), or nil at the daily limit. Posts stop
+    # at four fifths of it, so that new readers still get their confirmation.
+    def sendable_priority(store)
+      return Store::POST if @daily_limit <= 0
+      sent = store.sent_since(Time.now.utc.strftime("%Y-%m-%d"))
+      return nil if sent >= @daily_limit
+      sent >= @daily_limit * 4 / 5 ? Store::CONFIRMATION : Store::POST
+    end
 
     def load_dkim_key(pem, path)
       return OpenSSL::PKey::RSA.new(pem) if pem && !pem.empty?
@@ -176,8 +199,12 @@ module SpinLetter
     end
 
     def deliver_via_relay(to, raw)
-      raise TemporaryError, "SMTP_HOST is not set" if @smtp_host.empty?
+      raise RelayError, "SMTP_HOST is not set" if @smtp_host.empty?
       smtp_send(host: @smtp_host, port: @smtp_port, to: to, raw: raw, auth: !@smtp_user.empty?)
+    rescue PermanentError => e
+      # Relays also answer 5xx when the account is over its quota.
+      raise TemporaryError, e.message if e.message.match?(/quota|rate limit/i)
+      raise
     end
 
     def resolve_mx(domain)
@@ -197,26 +224,18 @@ module SpinLetter
     end
 
     def smtp_send(host:, port:, to:, raw:, auth:)
-      sock = open_tcp(host, port)
+      sock = auth ? open_relay(host, port) : open_tcp(host, port)
       begin
         expect_code(sock, 220)
         caps = smtp_command(sock, "EHLO #{@helo}", 250)
         if caps.include?("STARTTLS")
           smtp_command(sock, "STARTTLS", 220)
-          ctx = OpenSSL::SSL::SSLContext.new
-          ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
-          ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
-          ssl.hostname = host if ssl.respond_to?(:hostname=)
-          ssl.sync_close = true
-          ssl.connect
-          sock = ssl
+          sock = start_tls(sock, host, verify: auth)
           smtp_command(sock, "EHLO #{@helo}", 250)
+        elsif auth
+          raise RelayError, "#{host} offers no STARTTLS; not sending the password"
         end
-
-        if auth
-          token = ["\0#{@smtp_user}\0#{@smtp_pass}"].pack("m0")
-          smtp_command(sock, "AUTH PLAIN #{token}", 235)
-        end
+        log_in(sock) if auth
 
         smtp_command(sock, "MAIL FROM:<#{@from_email}>", 250)
         smtp_command(sock, "RCPT TO:<#{to}>", [250, 251])
@@ -235,6 +254,41 @@ module SpinLetter
         sock.close rescue nil
       end
       true
+    end
+
+    # MX servers often have certificates for other names, so only a relay's is verified.
+    def start_tls(sock, host, verify:)
+      ctx = OpenSSL::SSL::SSLContext.new
+      if verify
+        store = OpenSSL::X509::Store.new
+        store.set_default_paths
+        ctx.cert_store = store
+        ctx.verify_mode = OpenSSL::SSL::VERIFY_PEER
+      else
+        ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      end
+      ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
+      ssl.hostname = host
+      ssl.sync_close = true
+      ssl.connect
+      ssl.post_connection_check(host) if verify
+      ssl
+    rescue OpenSSL::SSL::SSLError => e
+      raise RelayError, "TLS with #{host} failed: #{e.message}" if verify
+      raise
+    end
+
+    def log_in(sock)
+      token = ["\0#{@smtp_user}\0#{@smtp_pass}"].pack("m0")
+      smtp_command(sock, "AUTH PLAIN #{token}", 235)
+    rescue DeliveryError => e
+      raise RelayError, "login refused: #{e.message}"
+    end
+
+    def open_relay(host, port)
+      open_tcp(host, port)
+    rescue TemporaryError => e
+      raise RelayError, e.message
     end
 
     def open_tcp(host, port)

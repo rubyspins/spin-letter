@@ -1,0 +1,7 @@
+.git
+build
+data
+mail
+*.sqlite3*
+*.pem
+.env*

@@ -14,6 +14,10 @@ module SpinLetter
     MAX_ATTEMPTS = 6
     BACKOFF_SECONDS = [30, 120, 600, 1800, 7200, 21_600].freeze
 
+    # Outbox priorities: a confirmation goes before posts that are waiting.
+    CONFIRMATION = 0
+    POST = 1
+
     attr_reader :db, :path
 
     def self.open(path = Config.db_path)
@@ -167,11 +171,17 @@ module SpinLetter
     end
 
     # Claims the next due outbox row for delivery, or nil.
-    def next_due_mail(now_epoch = Time.now.to_i)
+    def next_due_mail(now_epoch = Time.now.to_i, max_priority: POST)
       outbox.where(status: "pending")
             .where(Spinoff[:next_attempt_at] <= now_epoch)
-            .order(:id)
+            .where(Spinoff[:priority] <= max_priority)
+            .order(:priority, :id)
             .first
+    end
+
+    # How many emails went out since a UTC date, such as "2026-12-27".
+    def sent_since(date)
+      outbox.where(status: "sent").where(Spinoff[:sent_at] >= date).count
     end
 
     def mark_sent(id)
@@ -243,6 +253,7 @@ module SpinLetter
         text_body: text,
         html_body: html,
         list_unsubscribe: "<#{unsub_url}>",
+        priority: CONFIRMATION,
         status: "pending",
         attempts: 0,
         next_attempt_at: 0,
@@ -273,6 +284,7 @@ module SpinLetter
         text_body: text,
         html_body: html,
         list_unsubscribe: "<#{unsub_url}>",
+        priority: POST,
         status: "pending",
         attempts: 0,
         next_attempt_at: 0,
