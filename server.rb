@@ -4,11 +4,9 @@
 #
 #   bundle exec road-build server.rb -o build/spin-letter
 #   build/spin-letter migrate
-#   build/spin-letter dkim-keygen /data
 #   build/spin-letter sync-feed --seed
 #   PORT=4108 build/spin-letter serve
 #   build/spin-letter worker
-require "fileutils"
 require "json"
 require_relative "app"
 require "road/server"
@@ -66,33 +64,6 @@ cli.command("worker", "Deliver outbox mail and poll Atom feeds until SIGTERM") d
   end
   store.close
   status
-end
-
-cli.command("dkim-keygen", "Generate a 2048-bit RSA DKIM keypair and print DNS records") do |args|
-  dir = args[0] || "data"
-  FileUtils.mkdir_p(dir)
-  key_path = File.join(dir, "dkim.pem")
-  if File.exist?(key_path)
-    warn "spin-letter: refusing to overwrite existing #{key_path}"
-    next 1
-  end
-  pem, txt = SpinLetter::Mailer.generate_dkim_key
-  File.write(key_path, pem)
-  File.chmod(0o600, key_path)
-  domain = SpinLetter::Config.dkim_domain
-  selector = SpinLetter::Config.dkim_selector
-  puts "Wrote private key to #{key_path} (chmod 0600)"
-  puts ""
-  puts "Add these DNS records for #{domain}:"
-  puts "  DKIM TXT  #{selector}._domainkey.#{domain}"
-  puts "            #{txt}"
-  puts "  SPF  TXT  #{domain}"
-  puts "            v=spf1 ip4:<YOUR_VULTR_IP> -all"
-  puts "  DMARC TXT _dmarc.#{domain}"
-  puts "            v=DMARC1; p=quarantine; adkim=r; aspf=r"
-  puts "  PTR  (in Vultr panel for <YOUR_VULTR_IP>): #{SpinLetter::Config.mail_helo}"
-  puts "  A    #{SpinLetter::Config.mail_helo} -> <YOUR_VULTR_IP> (DNS only / grey cloud in Cloudflare)"
-  0
 end
 
 cli.command("stats", "Print subscriber and outbox counts as JSON") do |_args|

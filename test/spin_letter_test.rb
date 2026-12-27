@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require "socket"
 require "tmpdir"
 require "road/testing"
 require_relative "../app"
@@ -52,9 +51,9 @@ class SpinLetterTest < Minitest::Test
     assert_equal 2, @store.outbox.where(status: "pending").count
 
     # Deliver confirmation emails to file sink
-    pem, _txt = SpinLetter::Mailer.generate_dkim_key(bits: 1024)
-    mailer = SpinLetter::Mailer.new(mode: "file", mail_dir: File.join(@tmp, "mail"), dkim_key_pem: pem)
+    mailer = SpinLetter::Mailer.new(delivery: SpinMail::FileDelivery.new(File.join(@tmp, "mail")))
     assert_equal 2, mailer.deliver_pending(@store)
+    assert_equal 2, Dir.glob(File.join(@tmp, "mail", "*.eml")).length
     assert_equal 2, @store.outbox.where(status: "sent").count
 
     # Confirm both subscribers
@@ -150,169 +149,59 @@ class SpinLetterTest < Minitest::Test
     assert_equal 429, limited.status
   end
 
-  def test_dkim_signature_verifies_cryptographically_with_japanese_utf8
-    pem, txt = SpinLetter::Mailer.generate_dkim_key(bits: 1024)
-    assert_match(/\Av=DKIM1; k=rsa; p=[A-Za-z0-9+\/=]+\z/, txt)
-    pub_der = txt.sub(/\Av=DKIM1; k=rsa; p=/, "").unpack1("m0")
-    pub_key = OpenSSL::PKey::RSA.new(pub_der)
+  # Raises what it is told to, or takes the message.
+  class FakeDelivery
+    attr_reader :messages
+    attr_accessor :error
 
-    mailer = SpinLetter::Mailer.new(
-      mode: "file",
-      mail_dir: File.join(@tmp, "mail"),
-      dkim_domain: "rubyspins.org",
-      dkim_selector: "s1",
-      dkim_key_pem: pem
-    )
-    raw = mailer.build_message(
-      to: "reader@example.jp",
-      subject: "Ruby Spins: ORM のコストを払わずに、美しい SQL を書く",
-      text: "こんにちは！\n記事はこちら: https://rubyspins.org/ja/blog/",
-      html: "<p>こんにちは！</p>",
-      list_unsubscribe: "<https://subscribe.rubyspins.org/unsubscribe/tok123>"
-    )
+    def initialize = @messages = []
 
-    head_part, body_part = raw.split("\r\n\r\n", 2)
-    header_lines = head_part.split("\r\n")
-    dkim_line = header_lines.first
-    assert dkim_line.start_with?("DKIM-Signature: ")
-    dkim_val = dkim_line.sub(/\ADKIM-Signature: /, "")
-    tags = {}
-    dkim_val.split("; ").each do |pair|
-      k, v = pair.split("=", 2)
-      tags[k] = v
-    end
-
-    # Verify body hash (relaxed)
-    canon_body = body_part.split("\r\n", -1).map { |l| l.gsub(/[ \t]+/, " ").sub(/[ \t]+\z/, "") }
-    canon_body.pop while !canon_body.empty? && canon_body.last.empty?
-    expected_bh = [OpenSSL::Digest::SHA256.digest("#{canon_body.join("\r\n")}\r\n")].pack("m0")
-    assert_equal expected_bh, tags["bh"]
-
-    # Verify RSA-SHA256 signature over signed headers + dkim-signature prefix
-    signed_headers = header_lines[1..].map do |line|
-      k, v = line.split(":", 2)
-      "#{k.downcase.strip}:#{v.gsub(/[ \t]+/, " ").strip}"
-    end
-    dkim_without_b = dkim_val.sub(/b=.*\z/, "b=")
-    signed_headers << "dkim-signature:#{dkim_without_b.gsub(/[ \t]+/, " ").strip}"
-    sig_bytes = tags["b"].unpack1("m0")
-    assert pub_key.verify(OpenSSL::Digest::SHA256.new, sig_bytes, signed_headers.join("\r\n"))
-  end
-
-  def test_smtp_client_delivery_dot_stuffing_and_error_classification
-    received = []
-    server = TCPServer.new("127.0.0.1", 0)
-    port = server.addr[1]
-    mode = :ok
-
-    thread = Thread.new do
-      3.times do
-        client = server.accept
-        client.write("220 mock.local ESMTP\r\n")
-        in_data = false
-        data_buf = +""
-        while (line = client.gets)
-          if in_data
-            if line == ".\r\n"
-              in_data = false
-              received << data_buf
-              client.write("250 2.0.0 queued\r\n")
-            else
-              data_buf << line
-            end
-          elsif line.start_with?("EHLO ")
-            client.write("250-mock.local\r\n250 SIZE 10485760\r\n")
-          elsif line.start_with?("MAIL FROM:")
-            client.write("250 OK\r\n")
-          elsif line.start_with?("RCPT TO:")
-            case mode
-            when :ok then client.write("250 OK\r\n")
-            when :temp then client.write("450 4.2.0 greylisted\r\n")
-            when :perm then client.write("550 5.1.1 user unknown\r\n")
-            end
-          elsif line.start_with?("DATA")
-            in_data = true
-            client.write("354 go ahead\r\n")
-          elsif line.start_with?("QUIT")
-            client.write("221 bye\r\n")
-            break
-          end
-        end
-        client.close
-      end
-    end
-
-    mailer = SpinLetter::Mailer.new(mode: "smtp", smtp_host: "127.0.0.1", smtp_port: port)
-
-    # 1. Successful delivery
-    mailer.deliver(to: "ok@example.com", subject: "Hello", text: ".leading dot\nhi", html: "<p>hi</p>")
-    assert_equal 1, received.length
-    assert_includes received.first, "Subject: Hello"
-
-    # 2. Temporary 4xx error -> TemporaryError (retried with backoff)
-    mode = :temp
-    assert_raises(SpinLetter::Mailer::TemporaryError) do
-      mailer.deliver(to: "temp@example.com", subject: "Hi", text: "hi", html: "<p>hi</p>")
-    end
-
-    # 3. Permanent 5xx error -> PermanentError (marked failed immediately)
-    mode = :perm
-    assert_raises(SpinLetter::Mailer::PermanentError) do
-      mailer.deliver(to: "perm@example.com", subject: "Hi", text: "hi", html: "<p>hi</p>")
-    end
-
-    thread.join(3)
-  ensure
-    server&.close
-  end
-
-  def test_relay_password_needs_a_trusted_certificate
-    # The certificate names 127.0.0.1's relay, but nothing trusts it yet.
-    with_tls_relay do |port, cert, logins|
-      queue_confirmation("a@example.com")
-      _out, err = capture_io { assert_equal 0, relay_mailer(port).deliver_pending(@store) }
-      assert_includes err, "TLS with localhost failed"
-      assert_empty logins
-
-      trusting(cert) { assert_equal 1, relay_mailer(port).deliver_pending(@store) }
-      assert_equal ["\0resend\0secret"], logins
-      assert_equal 1, @store.outbox.where(status: "sent").count
+    def deliver(message)
+      raise @error if @error
+      @messages << message
     end
   end
 
-  def test_relay_refusing_the_login_keeps_the_queue
-    with_tls_relay do |port, cert, logins|
-      queue_confirmation("a@example.com")
-      _out, err = capture_io do
-        mailer = relay_mailer(port, pass: "wrong")
-        trusting(cert) { 2.times { assert_equal 0, mailer.deliver_pending(@store) } }
-      end
-      assert_includes err, "login refused"
-      assert_equal 1, logins.length # the second pass waits
-      refute_includes err, "wrong"
-      row = @store.outbox.first
-      assert_equal ["pending", 0], [row["status"], row["attempts"]]
-    end
+  def test_what_each_mail_error_does_to_the_queue
+    queue_confirmation("a@example.com")
+    delivery = FakeDelivery.new
+    mailer = SpinLetter::Mailer.new(delivery: delivery)
+
+    delivery.error = SpinMail::TemporaryError.new("450 greylisted")
+    assert_equal 1, mailer.deliver_pending(@store)
+    row = @store.outbox.first
+    assert_equal ["pending", 1, "450 greylisted"], [row["status"], row["attempts"], row["last_error"]]
+
+    @store.outbox.update(next_attempt_at: 0)
+    delivery.error = SpinMail::PermanentError.new("550 no such user")
+    assert_equal 1, mailer.deliver_pending(@store)
+    assert_equal ["failed", 2], [@store.outbox.first["status"], @store.outbox.first["attempts"]]
   end
 
-  def test_relay_without_tls_never_gets_the_password
-    lines = []
-    server = TCPServer.new("127.0.0.1", 0)
-    thread = Thread.new do
-      client = server.accept
-      client.write("220 mock.local ESMTP\r\n")
-      while (line = client.gets)
-        lines << line
-        client.write("250 mock.local\r\n")
-      end
-    end
-    assert_raises(SpinLetter::Mailer::RelayError) do
-      relay_mailer(server.addr[1]).deliver(to: "a@example.com", subject: "Hi", text: "hi", html: "hi")
-    end
-    thread.join(3)
-    assert_equal 1, lines.length
-  ensure
-    server&.close
+  def test_a_relay_problem_keeps_the_queue_and_pauses
+    queue_confirmation("a@example.com")
+    delivery = FakeDelivery.new
+    mailer = SpinLetter::Mailer.new(delivery: delivery)
+    delivery.error = SpinMail::RelayError.new("login refused")
+    _out, err = capture_io { assert_equal 0, mailer.deliver_pending(@store) }
+    assert_includes err, "login refused"
+    assert_equal ["pending", 0], [@store.outbox.first["status"], @store.outbox.first["attempts"]]
+
+    delivery.error = nil
+    assert_equal 0, mailer.deliver_pending(@store) # still paused
+    assert_equal 1, SpinLetter::Mailer.new(delivery: delivery).deliver_pending(@store)
+  end
+
+  def test_the_message_a_reader_gets
+    queue_confirmation("a@example.com")
+    delivery = FakeDelivery.new
+    SpinLetter::Mailer.new(delivery: delivery).deliver_pending(@store)
+    raw = delivery.messages.first.to_s
+    assert_includes raw, "From: Ruby Spins <blog@rubyspins.org>\r\nTo: a@example.com\r\n"
+    assert_includes raw, "multipart/alternative"
+    row = @store.outbox.first
+    refute_empty row["list_unsubscribe"]
+    assert_includes raw.gsub("\r\n ", " "), "List-Unsubscribe: #{row["list_unsubscribe"]}\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"
   end
 
   def test_daily_limit_sends_confirmations_first_and_keeps_room_for_them
@@ -324,7 +213,7 @@ class SpinLetterTest < Minitest::Test
                          summary: "", published_at: "2026-12-27")
     end
     queue_confirmation("new@example.com")
-    mailer = SpinLetter::Mailer.new(mode: "file", mail_dir: File.join(@tmp, "mail"), daily_limit: 5)
+    mailer = SpinLetter::Mailer.new(delivery: FakeDelivery.new, daily_limit: 5)
 
     # The confirmation and three posts, then posts wait: four fifths of five are used.
     assert_equal 4, mailer.deliver_pending(@store)
@@ -365,85 +254,4 @@ class SpinLetterTest < Minitest::Test
   private
 
   def queue_confirmation(email) = @store.subscribe(email)
-
-  def relay_mailer(port, pass: "secret")
-    SpinLetter::Mailer.new(mode: "smtp", smtp_host: "localhost", smtp_port: port, smtp_user: "resend", smtp_pass: pass)
-  end
-
-  def trusting(cert)
-    file = File.join(@tmp, "ca.pem")
-    File.write(file, cert.to_pem)
-    before = ENV["SSL_CERT_FILE"]
-    ENV["SSL_CERT_FILE"] = file
-    yield
-  ensure
-    ENV["SSL_CERT_FILE"] = before
-  end
-
-  # A relay on localhost with STARTTLS, which accepts only the password "secret".
-  def with_tls_relay
-    key = OpenSSL::PKey::RSA.new(2048)
-    cert = OpenSSL::X509::Certificate.new
-    cert.version = 2
-    cert.serial = 1
-    cert.subject = cert.issuer = OpenSSL::X509::Name.parse("/CN=localhost")
-    cert.public_key = key.public_key
-    cert.not_before = Time.now - 60
-    cert.not_after = Time.now + 3600
-    ext = OpenSSL::X509::ExtensionFactory.new(cert, cert)
-    cert.add_extension(ext.create_extension("basicConstraints", "CA:TRUE", true))
-    cert.add_extension(ext.create_extension("subjectAltName", "DNS:localhost"))
-    cert.sign(key, OpenSSL::Digest::SHA256.new)
-    ctx = OpenSSL::SSL::SSLContext.new
-    ctx.cert = cert
-    ctx.key = key
-
-    logins = []
-    server = TCPServer.new("localhost", 0)
-    thread = Thread.new do
-      loop do
-        serve_relay(server.accept, ctx, logins)
-      rescue OpenSSL::SSL::SSLError, SystemCallError
-        next
-      rescue IOError
-        break
-      end
-    end
-    yield server.addr[1], cert, logins
-  ensure
-    server&.close
-    thread&.kill
-  end
-
-  def serve_relay(sock, ctx, logins)
-    sock.write("220 relay ESMTP\r\n")
-    in_data = false
-    while (line = sock.gets)
-      if in_data
-        next unless line == ".\r\n"
-        in_data = false
-        sock.write("250 queued\r\n")
-      elsif line.start_with?("EHLO")
-        sock.write(sock.is_a?(TCPSocket) ? "250-relay\r\n250 STARTTLS\r\n" : "250-relay\r\n250 AUTH PLAIN\r\n")
-      elsif line.start_with?("STARTTLS")
-        sock.write("220 go\r\n")
-        sock = OpenSSL::SSL::SSLSocket.new(sock, ctx)
-        sock.sync_close = true
-        sock.accept
-      elsif line.start_with?("AUTH PLAIN ")
-        login = line.split(" ")[2].unpack1("m0")
-        logins << login
-        sock.write(login.end_with?("\0secret") ? "235 ok\r\n" : "535 bad credentials\r\n")
-      elsif line.start_with?("DATA")
-        in_data = true
-        sock.write("354 go ahead\r\n")
-      elsif line.start_with?("QUIT")
-        break
-      else
-        sock.write("250 OK\r\n")
-      end
-    end
-  ensure
-    sock.close
-  end
 end

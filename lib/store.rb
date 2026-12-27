@@ -45,7 +45,7 @@ module SpinLetter
     def self.valid_email?(email)
       return false unless email.is_a?(String)
       clean = email.strip.downcase
-      clean.length <= 254 && clean.match?(EMAIL_RE)
+      clean.length <= 254 && clean.match?(EMAIL_RE) && SpinMail::Address::PLAIN.match?(clean)
     end
 
     def self.normalize_locale(locale)

@@ -1,14 +1,12 @@
 # spin-letter
 
-A tiny, self-hosted newsletter server for the Ruby Spins blog — built with `spin-road`,
-`spin-off`, and its own SMTP + RFC 6376 DKIM mailer. Runs on CRuby and compiles to a single
-native binary with Spinel.
+A tiny, self-hosted newsletter server for the Ruby Spins blog, built with `spin-road`,
+`spin-off` and `spin-mail`. Runs on CRuby and compiles to a single native binary with Spinel.
 
 ## Features
 
-- **Relay or direct:** `MAIL_MODE=smtp` sends through a relay and checks its certificate before
-  the password goes out. `MAIL_MODE=direct` delivers to recipient MX servers over port 25 with
-  RSA-SHA256 DKIM signing. `MAIL_MODE=file` writes `.eml` files.
+- **Mail relay:** `MAIL_MODE=smtp` sends through a relay and checks its certificate before the
+  password goes out. The relay signs with DKIM. `MAIL_MODE=file` writes `.eml` files.
 - **Daily limit:** `MAIL_DAILY_LIMIT` stops at a relay's daily quota. Confirmations go first, and
   posts leave a fifth of the limit free for them.
 - **Bilingual EN & JA:** double opt-in confirmation, RFC 8058 one-click unsubscribe, and
@@ -46,6 +44,4 @@ For a host with Podman Quadlet and the shared edge nginx: a web server and a mai
    ```
 
 `.env.example` sends through Resend: add its DNS records to the domain, and put an API key with sending
-access only in `SMTP_PASS`. To send directly instead, set `MAIL_MODE=direct` and `DKIM_KEY_PATH=/data/dkim.pem`,
-run `spin-letter dkim-keygen /data`, add the records it prints and restart the worker. The host must be
-allowed to send on port 25.
+access only in `SMTP_PASS`.
