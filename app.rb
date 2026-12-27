@@ -5,39 +5,13 @@ Encoding.default_external = Encoding::UTF_8 if RUBY_ENGINE != "spinel"
 require "json"
 require "road"
 require "road/cors"
+require "road/rate_limit"
 require_relative "lib/config"
 require_relative "lib/store"
 require_relative "lib/mailer"
 require_relative "lib/feed"
 
 module SpinLetter
-  # Lightweight in-process per-IP rate limiter for POST /subscribe.
-  class RateLimiter
-    def initialize(max: Config.rate_limit_max, window: Config.rate_limit_window)
-      @max = max
-      @window = window
-      @hits = {}
-    end
-
-    def allow?(key, now = Time.now.to_i)
-      list = (@hits[key] ||= [])
-      cutoff = now - @window
-      list.reject! { |ts| ts <= cutoff }
-      return false if list.length >= @max
-      list << now
-      prune(cutoff) if @hits.size > 4096
-      true
-    end
-
-    def reset! = @hits.clear
-
-    private
-
-    def prune(cutoff)
-      @hits.delete_if { |_k, v| v.empty? || v.last <= cutoff }
-    end
-  end
-
   module Pages
     module_function
 
@@ -91,10 +65,6 @@ class SpinLetterApp < Road
 
     def store=(s)
       @store = s
-    end
-
-    def limiter
-      @limiter ||= SpinLetter::RateLimiter.new
     end
 
     def json_request?(request)
@@ -156,10 +126,13 @@ class SpinLetterApp < Road
   end
 
   post "/subscribe" do
-    ip = req.header("cf-connecting-ip") || req.header("x-forwarded-for")&.split(",")&.first&.strip || "unknown"
+    # Cloudflare is in front and names the visitor. An IPv6 visitor is counted by network.
+    visitor = req.header("cf-connecting-ip") || client_ip
     wants_json = SpinLetterApp.json_request?(req)
 
-    unless SpinLetterApp.limiter.allow?(ip)
+    allowed = rate_limit("subscribe", to: SpinLetter::Config.rate_limit_max, within: SpinLetter::Config.rate_limit_window,
+                         by: RateLimiter.network(visitor)) do |retry_after|
+      res["retry-after"] = retry_after.to_s
       res.status = 429
       if wants_json
         json({ ok: false, error: "rate_limited" })
@@ -173,8 +146,8 @@ class SpinLetterApp < Road
           link_href: SpinLetter::Config.site_url
         )
       end
-      next
     end
+    next unless allowed
 
     payload = SpinLetterApp.parse_subscribe_payload(req)
     locale = SpinLetter::Store.normalize_locale(payload["locale"])

@@ -11,7 +11,7 @@ class SpinLetterTest < Minitest::Test
     @store = SpinLetter::Store.open(File.join(@tmp, "test.sqlite3"))
     @store.migrate
     SpinLetterApp.store = @store
-    SpinLetterApp.limiter.reset!
+    SpinLetterApp.rate_limiter.clear
     @client = Road::Testing::Client.new(SpinLetterApp)
   end
 
@@ -130,7 +130,7 @@ class SpinLetterTest < Minitest::Test
     assert_equal 422, bad.status
 
     # Rate limit triggers 429
-    SpinLetterApp.limiter.reset!
+    SpinLetterApp.rate_limiter.clear
     SpinLetter::Config.rate_limit_max.times do |i|
       r = @client.request(
         "POST",
@@ -147,6 +147,19 @@ class SpinLetterTest < Minitest::Test
       body: JSON.generate({ email: "over@example.com" })
     )
     assert_equal 429, limited.status
+    assert_equal JSON.generate({ ok: false, error: "rate_limited" }), limited.body
+  end
+
+  def test_an_ipv6_visitor_cannot_dodge_the_limit_within_one_network
+    statuses = (0..SpinLetter::Config.rate_limit_max).map do |i|
+      @client.request(
+        "POST",
+        "/subscribe",
+        headers: { "Content-Type" => "application/json", "CF-Connecting-IP" => "2001:db8:1:2::#{i}" },
+        body: JSON.generate({ email: "v#{i}@example.com" })
+      ).status
+    end
+    assert_equal [200, 429], statuses.last(2)
   end
 
   # Raises what it is told to, or takes the message.
