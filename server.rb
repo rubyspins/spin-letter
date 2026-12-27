@@ -2,7 +2,7 @@
 
 # Entry point on both CRuby and native Spinel builds:
 #
-#   bundle exec road-build server.rb -o build/spin-letter
+#   bundle exec road-build server.rb -o build/spin-letter --gem spin-mail
 #   build/spin-letter migrate
 #   build/spin-letter sync-feed --seed
 #   PORT=4108 build/spin-letter serve
