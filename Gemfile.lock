@@ -3,10 +3,16 @@ GEM
   specs:
     mini_portile2 (2.8.9)
     minitest (5.27.0)
+    net-protocol (0.4.0)
+      timeout
+    net-smtp (0.5.2)
+      net-protocol
     nio4r (2.8.1)
     puma (6.6.1)
       nio4r (~> 2.0)
     rack (3.2.9)
+    spin-mail (0.1.0)
+      net-smtp (>= 0.5, < 1)
     spin-off (0.14.0)
       sqlite3 (>= 2.0)
     spin-road (0.14.0)
@@ -22,6 +28,7 @@ GEM
     sqlite3 (2.11.0-x86_64-darwin)
     sqlite3 (2.11.0-x86_64-linux-gnu)
     sqlite3 (2.11.0-x86_64-linux-musl)
+    timeout (0.6.1)
 
 PLATFORMS
   aarch64-linux-gnu
@@ -40,15 +47,19 @@ DEPENDENCIES
   minitest (~> 5.25)
   puma (~> 6.4)
   rack (~> 3.2)
+  spin-mail (~> 0.1.0)
   spin-off (~> 0.14.0)
   spin-road (~> 0.14.0)
 
 CHECKSUMS
   mini_portile2 (2.8.9) sha256=0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289
   minitest (5.27.0) sha256=2d3b17f8a36fe7801c1adcffdbc38233b938eb0b4966e97a6739055a45fa77d5
+  net-protocol (0.4.0) sha256=f9f90c8c6f64794a45160bf422177a336db12809de3beeeaa26b88fcd2e8c853
+  net-smtp (0.5.2) sha256=35103cc04d6b2d94632f9928ede07483c24b70b9c0db1f231fea43909b678f3c
   nio4r (2.8.1) sha256=7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad465709
   puma (6.6.1) sha256=b9b56e4a4ea75d1bfa6d9e1972ee2c9f43d0883f011826d914e8e37b3694ea1e
   rack (3.2.9) sha256=8235c1d08f0c461bedcff4413bbeba888173e5b09e1332ae951c98f0ee460dcc
+  spin-mail (0.1.0) sha256=702838681513162c89d476ded1b759a6fd372e513d142c4dcd8dcd36d2f72fb0
   spin-off (0.14.0) sha256=718313899c3e279043271efa7c933cc22c2e14526a50e5dd095855e1cd9057a3
   spin-road (0.14.0) sha256=54c6f33db1085b00be64d90496631efb7e243a91465282dbbca3a55b0f69773a
   sqlite3 (2.11.0) sha256=2f573986b198efd55373261934ca2e0c13e2eae8703d6e751bd13b3f531f6047
@@ -62,6 +73,7 @@ CHECKSUMS
   sqlite3 (2.11.0-x86_64-darwin) sha256=0e77177c918a332dec718aa31a5017441ec4cb33c9328a0fdb3bc6a7fbcb50a8
   sqlite3 (2.11.0-x86_64-linux-gnu) sha256=4f38857684e582f7c9c1558666b9edcf953c6ada7539c9d349bcc9605fd4755b
   sqlite3 (2.11.0-x86_64-linux-musl) sha256=946104f0b4990a145ae7e8c492ef7a0cdb1c1b8c377e513f901f083e31d18cc0
+  timeout (0.6.1) sha256=78f57368a7e7bbadec56971f78a3f5ecbcfb59b7fcbb0a3ed6ddc08a5094accb
 
 BUNDLED WITH
   4.1.0

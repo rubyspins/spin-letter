@@ -21,7 +21,7 @@ RUN bundle config set --local frozen true \
 COPY app.rb server.rb ./
 COPY lib lib
 COPY db db
-RUN SPINEL_ROOT=/spinel bundle exec road-build server.rb -o /out/spin-letter --timeout 1800
+RUN SPINEL_ROOT=/spinel bundle exec road-build server.rb -o /out/spin-letter --gem spin-mail --timeout 1800
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 libssl3t64 ca-certificates curl \

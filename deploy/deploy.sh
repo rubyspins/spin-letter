@@ -12,7 +12,7 @@
 #   IMAGE                an image built before, to release it again without a build
 #
 # The host's own bin/deploy releases each unit: it waits for the unit and puts the old image
-# back when that fails. The app's settings and DKIM key stay on the host.
+# back when that fails. The app's settings stay on the host.
 set -euo pipefail
 
 TARGET=${1:?usage: deploy/deploy.sh staging|production [--rollback]}
