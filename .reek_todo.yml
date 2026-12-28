@@ -1,0 +1,13 @@
+# What reek found when spin-lint was added. Written by spin-lint --todo: fix and remove, don't add.
+detectors:
+  BooleanParameter:
+    exclude:
+    - SpinLetter::Feed#sync_all
+    - SpinLetter::Feed#sync_one
+    - SpinLetter::Store#mark_retry_or_fail
+    - SpinLetter::Store#record_post
+  LongParameterList:
+    exclude:
+    - SpinLetter::Pages#render
+    - SpinLetter::Store#enqueue_post
+    - SpinLetter::Store#record_post
