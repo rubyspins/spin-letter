@@ -25,7 +25,7 @@ cli.command("migrate", "Back up SQLite, then apply pending migrations") do |_arg
   path = SpinLetter::Config.db_path
   backup = File.exist?(path) ? "#{path}.pre-migrate-#{Time.now.to_i}" : nil
   store = SpinLetter::Store.open(path)
-  version = store.migrate(backup: backup)
+  version = store.migrate(backup:)
   puts "spin-letter: backup written to #{backup}" if backup && File.exist?(backup)
   puts "spin-letter: #{path} at schema version #{version}"
   store.close
@@ -35,8 +35,8 @@ end
 cli.command("sync-feed", "Fetch EN/JA Atom feeds and queue new posts (--seed marks existing posts sent)") do |args|
   seed_only = args.include?("--seed")
   store = SpinLetter::Store.open(SpinLetter::Config.db_path)
-  queued = SpinLetter::Feed.sync_all(store, seed_only: seed_only)
-  puts "spin-letter: sync-feed#{seed_only ? " (seed)" : ""} queued #{queued} email(s)"
+  queued = SpinLetter::Feed.sync_all(store, seed_only:)
+  puts "spin-letter: sync-feed#{" (seed)" if seed_only} queued #{queued} email(s)"
   store.close
   0
 end

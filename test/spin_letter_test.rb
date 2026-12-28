@@ -171,6 +171,7 @@ class SpinLetterTest < Minitest::Test
 
     def deliver(message)
       raise @error if @error
+
       @messages << message
     end
   end
@@ -178,7 +179,7 @@ class SpinLetterTest < Minitest::Test
   def test_what_each_mail_error_does_to_the_queue
     queue_confirmation("a@example.com")
     delivery = FakeDelivery.new
-    mailer = SpinLetter::Mailer.new(delivery: delivery)
+    mailer = SpinLetter::Mailer.new(delivery:)
 
     delivery.error = SpinMail::TemporaryError.new("450 greylisted")
     assert_equal 1, mailer.deliver_pending(@store)
@@ -194,7 +195,7 @@ class SpinLetterTest < Minitest::Test
   def test_a_relay_problem_keeps_the_queue_and_pauses
     queue_confirmation("a@example.com")
     delivery = FakeDelivery.new
-    mailer = SpinLetter::Mailer.new(delivery: delivery)
+    mailer = SpinLetter::Mailer.new(delivery:)
     delivery.error = SpinMail::RelayError.new("login refused")
     _out, err = capture_io { assert_equal 0, mailer.deliver_pending(@store) }
     assert_includes err, "login refused"
@@ -202,13 +203,13 @@ class SpinLetterTest < Minitest::Test
 
     delivery.error = nil
     assert_equal 0, mailer.deliver_pending(@store) # still paused
-    assert_equal 1, SpinLetter::Mailer.new(delivery: delivery).deliver_pending(@store)
+    assert_equal 1, SpinLetter::Mailer.new(delivery:).deliver_pending(@store)
   end
 
   def test_the_message_a_reader_gets
     queue_confirmation("a@example.com")
     delivery = FakeDelivery.new
-    SpinLetter::Mailer.new(delivery: delivery).deliver_pending(@store)
+    SpinLetter::Mailer.new(delivery:).deliver_pending(@store)
     raw = delivery.messages.first.to_s
     assert_includes raw, "From: Ruby Spins <blog@rubyspins.org>\r\nTo: a@example.com\r\n"
     assert_includes raw, "multipart/alternative"
@@ -223,7 +224,7 @@ class SpinLetterTest < Minitest::Test
     @store.outbox.delete
     6.times do |i|
       @store.record_post(locale: "en", guid: "p#{i}", title: "Post #{i}", url: "https://example.com/#{i}",
-                         summary: "", published_at: "2026-12-27")
+        summary: "", published_at: "2026-12-27")
     end
     queue_confirmation("new@example.com")
     mailer = SpinLetter::Mailer.new(delivery: FakeDelivery.new, daily_limit: 5)

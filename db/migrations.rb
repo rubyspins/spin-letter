@@ -20,7 +20,7 @@ module SpinLetter
       schema.add_index(:subscribers, :email, unique: true)
       schema.add_index(:subscribers, :confirm_token, unique: true)
       schema.add_index(:subscribers, :unsub_token, unique: true)
-      schema.add_index(:subscribers, [:locale, :status])
+      schema.add_index(:subscribers, %i[locale status])
 
       schema.create_table(:posts) do |t|
         t.primary_key :id
@@ -33,7 +33,7 @@ module SpinLetter
         t.string :sent_at
         t.string :created_at, null: false
       end
-      schema.add_index(:posts, [:locale, :guid], unique: true)
+      schema.add_index(:posts, %i[locale guid], unique: true)
 
       schema.create_table(:outbox) do |t|
         t.primary_key :id
@@ -49,11 +49,11 @@ module SpinLetter
         t.string :sent_at
         t.string :created_at, null: false
       end
-      schema.add_index(:outbox, [:status, :next_attempt_at])
+      schema.add_index(:outbox, %i[status next_attempt_at])
     end,
     Spinoff::Migration.new(2) do |schema|
       schema.add_column(:outbox, :priority, :integer, null: false, default: 0)
-      schema.add_index(:outbox, [:status, :sent_at])
+      schema.add_index(:outbox, %i[status sent_at])
     end
   ].freeze
 end
