@@ -19,12 +19,13 @@ module SpinLetter
       http.read_timeout = 10
       res = http.get(uri.request_uri)
       raise "feed HTTP #{res.code} from #{url}" unless res.code.to_i == 200
+
       res.body.to_s
     end
 
     def parse(xml)
       entries = []
-      xml.scan(/<entry\b[^>]*>(.*?)<\/entry>/m) do |match|
+      xml.scan(%r{<entry\b[^>]*>(.*?)</entry>}m) do |match|
         block = match[0]
         guid = extract_tag(block, "id")
         title = extract_tag(block, "title")
@@ -32,6 +33,7 @@ module SpinLetter
         summary = extract_tag(block, "summary")
         updated = extract_tag(block, "updated")
         next if guid.empty? || title.empty?
+
         entries << Entry.new(guid, title, url, summary, updated)
       end
       entries
@@ -40,7 +42,7 @@ module SpinLetter
     def sync_all(store, seed_only: false)
       total = 0
       [["en", Config.feed_en_url], ["ja", Config.feed_ja_url]].each do |locale, url|
-        total += sync_one(store, locale, url, seed_only: seed_only)
+        total += sync_one(store, locale, url, seed_only:)
       end
       total
     end
@@ -50,23 +52,24 @@ module SpinLetter
       entries = parse(xml)
       queued = 0
       # Process oldest to newest so subscriber inboxes see chronological order.
-      entries.reverse.each do |entry|
+      entries.reverse_each do |entry|
         queued += store.record_post(
-          locale: locale,
+          locale:,
           guid: entry.guid,
           title: entry.title,
           url: entry.url,
           summary: entry.summary,
           published_at: entry.published_at,
-          seed_only: seed_only
+          seed_only:
         )
       end
       queued
     end
 
     def extract_tag(block, tag)
-      m = block.match(/<#{tag}\b[^>]*>(.*?)<\/#{tag}>/m)
+      m = block.match(%r{<#{tag}\b[^>]*>(.*?)</#{tag}>}m)
       return "" if m.nil?
+
       unescape_xml(m[1].strip)
     end
 
@@ -77,10 +80,10 @@ module SpinLetter
 
     def unescape_xml(str)
       str.gsub("&lt;", "<")
-         .gsub("&gt;", ">")
-         .gsub("&quot;", "\"")
-         .gsub("&apos;", "'")
-         .gsub("&amp;", "&")
+        .gsub("&gt;", ">")
+        .gsub("&quot;", "\"")
+        .gsub("&apos;", "'")
+        .gsub("&amp;", "&")
     end
   end
 end

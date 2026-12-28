@@ -14,7 +14,7 @@ module SpinLetter
       when "file" then SpinMail::FileDelivery.new(Config.mail_dir)
       when "smtp"
         SpinMail::SMTP.new(host: Config.smtp_host, port: Config.smtp_port, user: Config.smtp_user,
-                           password: Config.smtp_pass, helo: Config.mail_helo)
+          password: Config.smtp_pass, helo: Config.mail_helo)
       else raise ArgumentError, "unknown MAIL_MODE: #{Config.mail_mode.inspect} (expected smtp or file)"
       end
     end
@@ -30,11 +30,14 @@ module SpinLetter
     def deliver_pending(store, limit: 25)
       count = 0
       return count if Time.now.to_i < @paused_until
+
       while count < limit
         priority = sendable_priority(store)
         break if priority.nil?
+
         row = store.next_due_mail(max_priority: priority)
         break if row.nil?
+
         begin
           @delivery.deliver(message(row))
           store.mark_sent(row["id"])
@@ -62,16 +65,18 @@ module SpinLetter
         headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
       end
       SpinMail::Message.new(from: "#{Config.mail_from_name} <#{Config.mail_from_email}>", to: row["to_email"].to_s,
-                            subject: row["subject"].to_s, text: row["text_body"].to_s, html: row["html_body"].to_s,
-                            headers: headers)
+        subject: row["subject"].to_s, text: row["text_body"].to_s, html: row["html_body"].to_s,
+        headers:)
     end
 
     # The last priority that may still go out today (UTC), or nil at the daily limit. Posts stop
     # at four fifths of it, so that new readers still get their confirmation.
     def sendable_priority(store)
       return Store::POST if @daily_limit <= 0
+
       sent = store.sent_since(Time.now.utc.strftime("%Y-%m-%d"))
       return nil if sent >= @daily_limit
+
       sent >= @daily_limit * 4 / 5 ? Store::CONFIRMATION : Store::POST
     end
   end

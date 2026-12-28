@@ -32,9 +32,7 @@ module SpinLetter
       @path = path
     end
 
-    def migrate(backup: nil)
-      Spinoff::Migrator.run(@db, MIGRATIONS, backup: backup)
-    end
+    def migrate(backup: nil) = Spinoff::Migrator.run(@db, MIGRATIONS, backup:)
 
     def close = @db.close
 
@@ -44,6 +42,7 @@ module SpinLetter
 
     def self.valid_email?(email)
       return false unless email.is_a?(String)
+
       clean = email.strip.downcase
       clean.length <= 254 && clean.match?(EMAIL_RE) && SpinMail::Address::PLAIN.match?(clean)
     end
@@ -57,13 +56,14 @@ module SpinLetter
     # Returns :invalid, :already_active, or :confirmation_queued.
     def subscribe(raw_email, locale: "en")
       return :invalid unless Store.valid_email?(raw_email)
+
       email = raw_email.strip.downcase
       loc = Store.normalize_locale(locale)
       now = Spinoff.timestamp(Time.now.utc)
       result = :confirmation_queued
 
       @db.transaction(immediate: true) do
-        existing = subscribers.where(email: email).first
+        existing = subscribers.where(email:).first
         if existing && existing["status"] == "active" && existing["locale"] == loc
           result = :already_active
         else
@@ -73,7 +73,7 @@ module SpinLetter
             subscribers.where(id: existing["id"]).update(
               locale: loc,
               status: existing["status"] == "active" ? "active" : "pending",
-              confirm_token: confirm_token,
+              confirm_token:,
               unsubscribed_at: nil,
               updated_at: now
             )
@@ -84,11 +84,11 @@ module SpinLetter
             end
           else
             subscribers.insert(
-              email: email,
+              email:,
               locale: loc,
               status: "pending",
-              confirm_token: confirm_token,
-              unsub_token: unsub_token,
+              confirm_token:,
+              unsub_token:,
               created_at: now,
               updated_at: now
             )
@@ -102,11 +102,13 @@ module SpinLetter
     # Confirms a pending subscriber by token. Returns the subscriber row or nil.
     def confirm(token)
       return nil if token.nil? || token.empty?
+
       now = Spinoff.timestamp(Time.now.utc)
       row = nil
       @db.transaction(immediate: true) do
         row = subscribers.where(confirm_token: token).first
         next if row.nil?
+
         unless row["status"] == "active"
           subscribers.where(id: row["id"]).update(
             status: "active",
@@ -123,11 +125,13 @@ module SpinLetter
     # Unsubscribes by token. Returns the subscriber row or nil.
     def unsubscribe(token)
       return nil if token.nil? || token.empty?
+
       now = Spinoff.timestamp(Time.now.utc)
       row = nil
       @db.transaction(immediate: true) do
         row = subscribers.where(unsub_token: token).first
         next if row.nil?
+
         unless row["status"] == "unsubscribed"
           subscribers.where(id: row["id"]).update(
             status: "unsubscribed",
@@ -147,12 +151,13 @@ module SpinLetter
       now = Spinoff.timestamp(Time.now.utc)
       queued = 0
       @db.transaction(immediate: true) do
-        next if posts.where(locale: loc, guid: guid).any?
+        next if posts.where(locale: loc, guid:).any?
+
         posts.insert(
           locale: loc,
-          guid: guid,
-          title: title,
-          url: url,
+          guid:,
+          title:,
+          url:,
           summary: summary.to_s,
           published_at: published_at.to_s,
           sent_at: seed_only ? now : nil,
@@ -165,7 +170,7 @@ module SpinLetter
           enqueue_post(sub["email"], loc, sub["unsub_token"], title, url, summary.to_s, now)
           queued += 1
         end
-        posts.where(locale: loc, guid: guid).update(sent_at: now)
+        posts.where(locale: loc, guid:).update(sent_at: now)
       end
       queued
     end
@@ -173,19 +178,17 @@ module SpinLetter
     # Claims the next due outbox row for delivery, or nil.
     def next_due_mail(now_epoch = Time.now.to_i, max_priority: POST)
       outbox.where(status: "pending")
-            .where(Spinoff[:next_attempt_at] <= now_epoch)
-            .where(Spinoff[:priority] <= max_priority)
-            .order(:priority, :id)
-            .first
+        .where(Spinoff[:next_attempt_at] <= now_epoch)
+        .where(Spinoff[:priority] <= max_priority)
+        .order(:priority, :id)
+        .first
     end
 
     # How many emails went out since a UTC date, such as "2026-12-27".
-    def sent_since(date)
-      outbox.where(status: "sent").where(Spinoff[:sent_at] >= date).count
-    end
+    def sent_since(date) = outbox.where(status: "sent").where(Spinoff[:sent_at] >= date).count
 
     def mark_sent(id)
-      outbox.where(id: id).update(
+      outbox.where(id:).update(
         status: "sent",
         sent_at: Spinoff.timestamp(Time.now.utc),
         last_error: nil
@@ -193,19 +196,20 @@ module SpinLetter
     end
 
     def mark_retry_or_fail(id, error_message, permanent: false, now_epoch: Time.now.to_i)
-      row = outbox.where(id: id).first
+      row = outbox.where(id:).first
       return if row.nil?
+
       attempts = row["attempts"].to_i + 1
       if permanent || attempts >= MAX_ATTEMPTS
-        outbox.where(id: id).update(
+        outbox.where(id:).update(
           status: "failed",
-          attempts: attempts,
+          attempts:,
           last_error: error_message.to_s[0, 500]
         )
       else
         delay = BACKOFF_SECONDS[[attempts - 1, BACKOFF_SECONDS.length - 1].min]
-        outbox.where(id: id).update(
-          attempts: attempts,
+        outbox.where(id:).update(
+          attempts:,
           next_attempt_at: now_epoch + delay,
           last_error: error_message.to_s[0, 500]
         )
@@ -249,7 +253,7 @@ module SpinLetter
       end
       outbox.insert(
         to_email: email,
-        subject: subject,
+        subject:,
         text_body: text,
         html_body: html,
         list_unsubscribe: "<#{unsub_url}>",
@@ -280,7 +284,7 @@ module SpinLetter
       end
       outbox.insert(
         to_email: email,
-        subject: subject,
+        subject:,
         text_body: text,
         html_body: html,
         list_unsubscribe: "<#{unsub_url}>",
@@ -292,8 +296,6 @@ module SpinLetter
       )
     end
 
-    def escape_html(str)
-      str.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub("\"", "&quot;")
-    end
+    def escape_html(str) = str.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub("\"", "&quot;")
   end
 end

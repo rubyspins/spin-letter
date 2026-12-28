@@ -43,29 +43,21 @@ module SpinLetter
       HTML
     end
 
-    def blog_url(locale)
-      locale == "ja" ? "#{Config.site_url}/ja/blog/" : "#{Config.site_url}/blog/"
-    end
+    def blog_url(locale) = locale == "ja" ? "#{Config.site_url}/ja/blog/" : "#{Config.site_url}/blog/"
 
-    def esc(str)
-      str.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub("\"", "&quot;")
-    end
+    def esc(str) = str.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub("\"", "&quot;")
   end
 end
 
 class SpinLetterApp < Road
   cors origins: SpinLetter::Config.cors_origins,
-       methods: %w[GET POST OPTIONS],
-       headers: %w[Content-Type Accept]
+    methods: %w[GET POST OPTIONS],
+    headers: %w[Content-Type Accept]
 
   class << self
-    def store
-      @store ||= SpinLetter::Store.open(SpinLetter::Config.db_path)
-    end
+    def store = @store ||= SpinLetter::Store.open(SpinLetter::Config.db_path)
 
-    def store=(s)
-      @store = s
-    end
+    attr_writer :store
 
     def json_request?(request)
       ct = request.header("content-type").to_s
@@ -78,6 +70,7 @@ class SpinLetterApp < Road
       if ct.include?("application/json")
         raw = request.body.to_s
         return {} if raw.empty?
+
         parsed = JSON.parse(raw)
         parsed.is_a?(Hash) ? parsed : {}
       else
@@ -131,7 +124,7 @@ class SpinLetterApp < Road
     wants_json = SpinLetterApp.json_request?(req)
 
     allowed = rate_limit("subscribe", to: SpinLetter::Config.rate_limit_max, within: SpinLetter::Config.rate_limit_window,
-                         by: RateLimiter.network(visitor)) do |retry_after|
+      by: RateLimiter.network(visitor)) do |retry_after|
       res["retry-after"] = retry_after.to_s
       res.status = 429
       if wants_json
@@ -155,7 +148,7 @@ class SpinLetterApp < Road
     email = payload["email"].to_s.strip
 
     # Bots filling the hidden honeypot get a quiet 200 without touching the database.
-    outcome = honeypot.empty? ? SpinLetterApp.store.subscribe(email, locale: locale) : :confirmation_queued
+    outcome = honeypot.empty? ? SpinLetterApp.store.subscribe(email, locale:) : :confirmation_queued
 
     if outcome == :invalid
       res.status = 422
@@ -185,7 +178,7 @@ class SpinLetterApp < Road
 
     # Never reveal whether an email was already active.
     if wants_json
-      json({ ok: true, status: "check_inbox", locale: locale })
+      json({ ok: true, status: "check_inbox", locale: })
     elsif locale == "ja"
       html SpinLetter::Pages.render(
         locale: "ja",
