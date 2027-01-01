@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # Runtime configuration read from environment variables, with sensible defaults for local dev.
 module SpinLetter
   module Config

@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # Entry point on both CRuby and native Spinel builds:
 #
 #   bundle exec road-build server.rb -o build/spin-letter --gem spin-mail
