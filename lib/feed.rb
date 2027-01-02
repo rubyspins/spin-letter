@@ -5,7 +5,7 @@ require_relative "config"
 module SpinLetter
   # Fetches and parses Ruby Spins Atom feeds (EN and JA) with zero external dependencies.
   module Feed
-    Entry = Struct.new(:guid, :title, :url, :summary, :published_at)
+    Entry = Struct.new(:guid, :title, :url, :summary, :published_at, :image)
 
     module_function
 
@@ -32,7 +32,7 @@ module SpinLetter
         updated = extract_tag(block, "updated")
         next if guid.empty? || title.empty?
 
-        entries << Entry.new(guid, title, url, summary, updated)
+        entries << Entry.new(guid, title, url, summary, updated, extract_image(block))
       end
       entries
     end
@@ -58,6 +58,7 @@ module SpinLetter
           url: entry.url,
           summary: entry.summary,
           published_at: entry.published_at,
+          image: entry.image,
           seed_only:
         )
       end
@@ -74,6 +75,12 @@ module SpinLetter
     def extract_link(block)
       m = block.match(/<link\b[^>]*\bhref="([^"]+)"/)
       m ? unescape_xml(m[1]) : nil
+    end
+
+    # The picture of a post, or "" where the feed names none.
+    def extract_image(block)
+      m = block.match(/<media:thumbnail\b[^>]*\burl="([^"]+)"/)
+      m ? unescape_xml(m[1]) : ""
     end
 
     def unescape_xml(str)

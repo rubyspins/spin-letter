@@ -11,6 +11,8 @@ A tiny, self-hosted newsletter server for the Ruby Spins blog, built with `spin-
   posts leave a fifth of the limit free for them.
 - **Bilingual EN & JA:** double opt-in confirmation, RFC 8058 one-click unsubscribe, and
   automatic Atom feed polling for `/blog/feed.xml` and `/ja/blog/feed.xml`.
+- **Branded emails:** `lib/emails.rb` shows each post with the picture its feed entry names in
+  `<media:thumbnail>`. The logo is the site's `/assets/ruby-spins-avatar.png`.
 - **Durable SQLite outbox:** transactional with subscribe/broadcast, exponential backoff
   on temporary `4xx` responses, permanent fail on `5xx`. A relay that is down or refuses the
   login leaves the queue as it is.

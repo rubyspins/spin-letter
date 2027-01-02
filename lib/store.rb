@@ -145,7 +145,7 @@ module SpinLetter
 
     # Records a feed entry; unless seed_only is true, enqueues an email for every active
     # subscriber of that locale. Returns number of queued emails (or 0 if already seen/seeded).
-    def record_post(locale:, guid:, title:, url:, summary:, published_at:, seed_only: false)
+    def record_post(locale:, guid:, title:, url:, summary:, published_at:, image: "", seed_only: false)
       loc = Store.normalize_locale(locale)
       now = Spinoff.timestamp(Time.now.utc)
       queued = 0
@@ -164,9 +164,10 @@ module SpinLetter
         )
         next if seed_only
 
+        post = Emails::Post.new(title, url, summary.to_s, image)
         active = subscribers.where(locale: loc, status: "active").order(:id).all
         active.each do |sub|
-          enqueue_post(sub["email"], loc, sub["unsub_token"], title, url, summary.to_s, now)
+          enqueue_post(sub["email"], loc, sub["unsub_token"], post, now)
           queued += 1
         end
         posts.where(locale: loc, guid:).update(sent_at: now)
@@ -258,19 +259,19 @@ module SpinLetter
       )
     end
 
-    def enqueue_post(email, locale, unsub_token, title, url, summary, now)
+    def enqueue_post(email, locale, unsub_token, post, now)
       unsub_url = "#{Config.public_url}/unsubscribe/#{unsub_token}"
-      subject = "Ruby Spins: #{title}"
+      subject = "Ruby Spins: #{post.title}"
       text = if locale == "ja"
-               "#{title}\n\n#{summary}\n\n記事を読む:\n#{url}\n\n---\n購読を解除する: #{unsub_url}\n"
+               "#{post.title}\n\n#{post.summary}\n\n記事を読む:\n#{post.url}\n\n---\n購読を解除する: #{unsub_url}\n"
              else
-               "#{title}\n\n#{summary}\n\nRead the post:\n#{url}\n\n---\nUnsubscribe: #{unsub_url}\n"
+               "#{post.title}\n\n#{post.summary}\n\nRead the post:\n#{post.url}\n\n---\nUnsubscribe: #{unsub_url}\n"
              end
       outbox.insert(
         to_email: email,
         subject:,
         text_body: text,
-        html_body: Emails.post(Emails::Post.new(title, url, summary, ""), locale:, unsubscribe_url: unsub_url),
+        html_body: Emails.post(post, locale:, unsubscribe_url: unsub_url),
         list_unsubscribe: "<#{unsub_url}>",
         priority: POST,
         status: "pending",

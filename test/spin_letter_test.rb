@@ -256,6 +256,17 @@ class SpinLetterTest < Minitest::Test
     assert_includes html, "<a href=\"https://example.com/a\"><img src=\"https://example.com/a.jpg\""
   end
 
+  def test_a_new_post_is_mailed_with_its_picture
+    @store.subscribe("reader@example.com")
+    @store.confirm(@store.subscribers.first["confirm_token"])
+    @store.outbox.delete
+    @store.record_post(locale: "en", guid: "p", title: "Post", url: "https://example.com/p", summary: "Short.",
+      published_at: "2027-01-02", image: "https://example.com/p.jpg")
+    row = @store.outbox.first
+    assert_includes row["html_body"], "src=\"https://example.com/p.jpg\""
+    assert_includes row["text_body"], "Post\n\nShort.\n\nRead the post:\nhttps://example.com/p\n"
+  end
+
   def test_emails_speak_the_readers_language
     en = SpinLetter::Emails.confirmation(locale: "en", confirm_url: "https://example.com/c")
     ja = SpinLetter::Emails.confirmation(locale: "ja", confirm_url: "https://example.com/c")
@@ -277,6 +288,7 @@ class SpinLetterTest < Minitest::Test
           <id>https://rubyspins.org/blog/beautiful-sql/</id>
           <updated>2026-12-26T00:00:00Z</updated>
           <summary>A &lt;b&gt;fast&lt;/b&gt; ORM.</summary>
+          <media:thumbnail url="https://rubyspins.org/assets/og.jpg?a=1&amp;b=2" />
         </entry>
       </feed>
     XML
@@ -285,6 +297,8 @@ class SpinLetterTest < Minitest::Test
     assert_equal "Beautiful SQL & Fast Ruby", entries[0].title
     assert_equal "https://rubyspins.org/blog/beautiful-sql/", entries[0].url
     assert_equal "A <b>fast</b> ORM.", entries[0].summary
+    assert_equal "https://rubyspins.org/assets/og.jpg?a=1&b=2", entries[0].image
+    assert_equal "", SpinLetter::Feed.parse(xml.sub(/<media:.*$/, ""))[0].image
   end
 
   private
