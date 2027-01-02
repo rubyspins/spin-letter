@@ -2,6 +2,7 @@ require "fileutils"
 require "securerandom"
 require "spinoff"
 require_relative "config"
+require_relative "emails"
 require_relative "../db/migrations"
 
 module SpinLetter
@@ -144,7 +145,7 @@ module SpinLetter
 
     # Records a feed entry; unless seed_only is true, enqueues an email for every active
     # subscriber of that locale. Returns number of queued emails (or 0 if already seen/seeded).
-    def record_post(locale:, guid:, title:, url:, summary:, published_at:, seed_only: false)
+    def record_post(locale:, guid:, title:, url:, summary:, published_at:, image: "", seed_only: false)
       loc = Store.normalize_locale(locale)
       now = Spinoff.timestamp(Time.now.utc)
       queued = 0
@@ -163,9 +164,10 @@ module SpinLetter
         )
         next if seed_only
 
+        post = Emails::Post.new(title, url, summary.to_s, image)
         active = subscribers.where(locale: loc, status: "active").order(:id).all
         active.each do |sub|
-          enqueue_post(sub["email"], loc, sub["unsub_token"], title, url, summary.to_s, now)
+          enqueue_post(sub["email"], loc, sub["unsub_token"], post, now)
           queued += 1
         end
         posts.where(locale: loc, guid:).update(sent_at: now)
@@ -237,23 +239,17 @@ module SpinLetter
         text = "Ruby Spins ブログのメール購読を申し込んでいただきありがとうございます。\n\n" \
                "下のリンクを開いて購読を確定してください:\n#{confirm_url}\n\n" \
                "心当たりがない場合は、このメールをそのまま破棄してください。\n"
-        html = "<p>Ruby Spins ブログのメール購読を申し込んでいただきありがとうございます。</p>" \
-               "<p><a href=\"#{escape_html(confirm_url)}\">購読を確定する</a></p>" \
-               "<p style=\"color:#666;font-size:13px\">心当たりがない場合は、このメールをそのまま破棄してください。</p>"
       else
         subject = "Confirm your Ruby Spins blog subscription"
         text = "Thanks for subscribing to the Ruby Spins blog.\n\n" \
                "Open this link to confirm your address:\n#{confirm_url}\n\n" \
                "If you didn't ask for this, you can safely ignore this email.\n"
-        html = "<p>Thanks for subscribing to the Ruby Spins blog.</p>" \
-               "<p><a href=\"#{escape_html(confirm_url)}\">Confirm subscription</a></p>" \
-               "<p style=\"color:#666;font-size:13px\">If you didn't ask for this, you can safely ignore this email.</p>"
       end
       outbox.insert(
         to_email: email,
         subject:,
         text_body: text,
-        html_body: html,
+        html_body: Emails.confirmation(locale:, confirm_url:),
         list_unsubscribe: "<#{unsub_url}>",
         priority: CONFIRMATION,
         status: "pending",
@@ -263,28 +259,19 @@ module SpinLetter
       )
     end
 
-    def enqueue_post(email, locale, unsub_token, title, url, summary, now)
+    def enqueue_post(email, locale, unsub_token, post, now)
       unsub_url = "#{Config.public_url}/unsubscribe/#{unsub_token}"
-      if locale == "ja"
-        subject = "Ruby Spins: #{title}"
-        text = "#{title}\n\n#{summary}\n\n記事を読む:\n#{url}\n\n---\n購読を解除する: #{unsub_url}\n"
-        html = "<h2><a href=\"#{escape_html(url)}\">#{escape_html(title)}</a></h2>" \
-               "<p>#{escape_html(summary)}</p>" \
-               "<p><a href=\"#{escape_html(url)}\">記事を読む →</a></p>" \
-               "<hr><p style=\"color:#666;font-size:12px\"><a href=\"#{escape_html(unsub_url)}\">購読を解除する</a></p>"
-      else
-        subject = "Ruby Spins: #{title}"
-        text = "#{title}\n\n#{summary}\n\nRead the post:\n#{url}\n\n---\nUnsubscribe: #{unsub_url}\n"
-        html = "<h2><a href=\"#{escape_html(url)}\">#{escape_html(title)}</a></h2>" \
-               "<p>#{escape_html(summary)}</p>" \
-               "<p><a href=\"#{escape_html(url)}\">Read the post →</a></p>" \
-               "<hr><p style=\"color:#666;font-size:12px\"><a href=\"#{escape_html(unsub_url)}\">Unsubscribe</a></p>"
-      end
+      subject = "Ruby Spins: #{post.title}"
+      text = if locale == "ja"
+               "#{post.title}\n\n#{post.summary}\n\n記事を読む:\n#{post.url}\n\n---\n購読を解除する: #{unsub_url}\n"
+             else
+               "#{post.title}\n\n#{post.summary}\n\nRead the post:\n#{post.url}\n\n---\nUnsubscribe: #{unsub_url}\n"
+             end
       outbox.insert(
         to_email: email,
         subject:,
         text_body: text,
-        html_body: html,
+        html_body: Emails.post(post, locale:, unsubscribe_url: unsub_url),
         list_unsubscribe: "<#{unsub_url}>",
         priority: POST,
         status: "pending",
@@ -293,7 +280,5 @@ module SpinLetter
         created_at: now
       )
     end
-
-    def escape_html(str) = str.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub("\"", "&quot;")
   end
 end

@@ -1,4 +1,5 @@
 require "minitest/autorun"
+require "socket"
 require "tmpdir"
 require "road/testing"
 require_relative "../app"
@@ -242,6 +243,53 @@ class SpinLetterTest < Minitest::Test
     assert_equal 4, mailer.deliver_pending(@store)
   end
 
+  def test_a_post_email_escapes_what_the_feed_says
+    html = post_email("A <b> & \"c\"", "https://example.com/?a=1&b=2", "1 < 2", "")
+    assert_includes html, "A &lt;b&gt; &amp; &quot;c&quot;</a></h1>"
+    assert_includes html, "href=\"https://example.com/?a=1&amp;b=2\""
+    assert_includes html, "1 &lt; 2</p>"
+    assert_includes html, "<a href=\"https://example.com/u\""
+    assert_equal 1, html.scan("<img").length # the logo, and no empty picture
+  end
+
+  def test_a_post_email_opens_with_its_picture
+    html = post_email("A", "https://example.com/a", "", "https://example.com/a.jpg")
+    assert_includes html, "<a href=\"https://example.com/a\"><img src=\"https://example.com/a.jpg\""
+  end
+
+  def test_a_new_post_is_mailed_with_its_picture
+    @store.subscribe("reader@example.com")
+    @store.confirm(@store.subscribers.first["confirm_token"])
+    @store.outbox.delete
+    @store.record_post(locale: "en", guid: "p", title: "Post", url: "https://example.com/p", summary: "Short.",
+      published_at: "2027-01-02", image: "https://example.com/p.jpg")
+    row = @store.outbox.first
+    assert_includes row["html_body"], "src=\"https://example.com/p.jpg\""
+    assert_includes row["text_body"], "Post\n\nShort.\n\nRead the post:\nhttps://example.com/p\n"
+  end
+
+  # Net::HTTP hands over bytes, which don't mix with Japanese text until they're marked as UTF-8.
+  def test_a_japanese_post_travels_from_the_feed_to_the_outbox
+    @store.subscribe("taro@example.jp", locale: "ja")
+    @store.confirm(@store.subscribers.first["confirm_token"])
+    @store.outbox.delete
+    xml = "<feed><entry><title>約束</title><id>https://example.jp/a</id><summary>短い。</summary></entry></feed>"
+    serve_once(xml) { |url| assert_equal 1, SpinLetter::Feed.sync_one(@store, "ja", url) }
+    row = @store.outbox.first
+    assert_equal "Ruby Spins: 約束", row["subject"]
+    assert_includes row["html_body"], "短い。</p>"
+  end
+
+  def test_emails_speak_the_readers_language
+    en = SpinLetter::Emails.confirmation(locale: "en", confirm_url: "https://example.com/c")
+    ja = SpinLetter::Emails.confirmation(locale: "ja", confirm_url: "https://example.com/c")
+    assert_includes en, "Confirm subscription</a>"
+    assert_includes en, "href=\"https://rubyspins.org/blog/\""
+    assert_includes ja, "<html lang=\"ja\">"
+    assert_includes ja, "購読を確定する</a>"
+    assert_includes ja, "href=\"https://rubyspins.org/ja/blog/\""
+  end
+
   def test_atom_feed_parser
     xml = <<~XML
       <?xml version="1.0" encoding="UTF-8"?>
@@ -253,6 +301,7 @@ class SpinLetterTest < Minitest::Test
           <id>https://rubyspins.org/blog/beautiful-sql/</id>
           <updated>2026-12-26T00:00:00Z</updated>
           <summary>A &lt;b&gt;fast&lt;/b&gt; ORM.</summary>
+          <media:thumbnail url="https://rubyspins.org/assets/og.jpg?a=1&amp;b=2" />
         </entry>
       </feed>
     XML
@@ -261,9 +310,27 @@ class SpinLetterTest < Minitest::Test
     assert_equal "Beautiful SQL & Fast Ruby", entries[0].title
     assert_equal "https://rubyspins.org/blog/beautiful-sql/", entries[0].url
     assert_equal "A <b>fast</b> ORM.", entries[0].summary
+    assert_equal "https://rubyspins.org/assets/og.jpg?a=1&b=2", entries[0].image
+    assert_equal "", SpinLetter::Feed.parse(xml.sub(/<media:.*$/, ""))[0].image
   end
 
   private
+
+  def serve_once(body)
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      client = server.accept
+      nil until client.gets == "\r\n"
+      client.write "HTTP/1.1 200 OK\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}"
+      client.close
+    end
+    yield "http://127.0.0.1:#{server.addr[1]}/feed.xml"
+  ensure
+    thread&.join(5)
+    server&.close
+  end
+
+  def post_email(*fields) = SpinLetter::Emails.post(SpinLetter::Emails::Post.new(*fields), locale: "en", unsubscribe_url: "https://example.com/u")
 
   def queue_confirmation(email) = @store.subscribe(email)
 end
