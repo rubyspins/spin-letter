@@ -1,4 +1,5 @@
 require "minitest/autorun"
+require "socket"
 require "tmpdir"
 require "road/testing"
 require_relative "../app"
@@ -267,6 +268,18 @@ class SpinLetterTest < Minitest::Test
     assert_includes row["text_body"], "Post\n\nShort.\n\nRead the post:\nhttps://example.com/p\n"
   end
 
+  # Net::HTTP hands over bytes, which don't mix with Japanese text until they're marked as UTF-8.
+  def test_a_japanese_post_travels_from_the_feed_to_the_outbox
+    @store.subscribe("taro@example.jp", locale: "ja")
+    @store.confirm(@store.subscribers.first["confirm_token"])
+    @store.outbox.delete
+    xml = "<feed><entry><title>約束</title><id>https://example.jp/a</id><summary>短い。</summary></entry></feed>"
+    serve_once(xml) { |url| assert_equal 1, SpinLetter::Feed.sync_one(@store, "ja", url) }
+    row = @store.outbox.first
+    assert_equal "Ruby Spins: 約束", row["subject"]
+    assert_includes row["html_body"], "短い。</p>"
+  end
+
   def test_emails_speak_the_readers_language
     en = SpinLetter::Emails.confirmation(locale: "en", confirm_url: "https://example.com/c")
     ja = SpinLetter::Emails.confirmation(locale: "ja", confirm_url: "https://example.com/c")
@@ -302,6 +315,20 @@ class SpinLetterTest < Minitest::Test
   end
 
   private
+
+  def serve_once(body)
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      client = server.accept
+      nil until client.gets == "\r\n"
+      client.write "HTTP/1.1 200 OK\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}"
+      client.close
+    end
+    yield "http://127.0.0.1:#{server.addr[1]}/feed.xml"
+  ensure
+    thread&.join(5)
+    server&.close
+  end
 
   def post_email(*fields) = SpinLetter::Emails.post(SpinLetter::Emails::Post.new(*fields), locale: "en", unsubscribe_url: "https://example.com/u")
 

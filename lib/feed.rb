@@ -18,7 +18,7 @@ module SpinLetter
       res = http.get(uri.request_uri)
       raise "feed HTTP #{res.code} from #{url}" unless res.code.to_i == 200
 
-      res.body.to_s
+      res.body.to_s.dup.force_encoding(Encoding::UTF_8)
     end
 
     def parse(xml)
